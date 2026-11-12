@@ -145,33 +145,29 @@ that anyone other than its writer can rely on.
 
 ## Benchmarks: reading from a package database
 
-TODO: change this to be like the prototypes where we measure directly the
-cost of the actual interaction with the package database. We can also provide
-some numbers of what the cost is nested inside (to see how much it costs proportionally) but the main numbers should be focused to exactly what is under
-investigation.
+We measured how much work is spent reading off information from a package
+database with an increasing amount of additional (irrelevant) units, with the
+exact kind of queries GHC and Cabal perform, in the context of real workloads:
 
-The following benchmark data paints a stark picture of how well the status quo
-works for GHC and for Cabal.  
-In every column the work is the same (compiling one module or configuring a
-single package, with a fixed set of dependencies), but performed against a
-package database of varying size.
+| Additional units | none | 1,000 | 2,000 | 4,000 | 8,000 | 16,000 |
+|---|---|---|---|---|---|---|
+| `ghc -c` | 436 ms<br>395 MB | 477 ms<br>450 MB | 524 ms<br>507 MB | 696 ms<br>621 MB | 904 ms<br>853 MB | 1.59 s<br>1.3 GB |
+| of which reading package databases | 0.2 ms (<1%)<br>2 MB (<1%) | 4.2 ms (1%)<br>24 MB (5%) | 12 ms (2%)<br>46 MB (9%) | 28 ms (4%)<br>91 MB (15%) | 58 ms (6%)<br>180 MB (21%) | 127 ms (8%)<br>357 MB (27%) |
+| `Setup configure` | 366 ms<br>290 MB | 1.05 s<br>3.0 GB | 1.69 s<br>5.8 GB | 3.04 s<br>11.4 GB | 5.76 s<br>22.4 GB | 10.8 s<br>44.6 GB |
+| of which reading package databases | 97 ms (27%)<br>181 MB (62%) | 750 ms (71%)<br>2.9 GB (97%) | 1.46 s (86%)<br>5.7 GB (98%) | 2.93 s (96%)<br>11.3 GB (99%) | 5.47 s (95%)<br>22.3 GB (>99%) | 10.6 s (99%)<br>44.6 GB (>99%) |
 
-<!-- 
-(TODO: link to repo for reproducibility, which
-should explain the two low-hanging fixes already applied to `ghc-pkg` to make
-the comparison fairer)
--->
+For this data, we used GHC 10.1 (commit 19ff36f2ae) and Cabal release 3.16.1.0,
+on the codebase of `Cabal` itself:
 
-| GHC | 1,000 units | 2,000 units | 5,000 units | 10,000 units | 20,000 units |
-|---|---|---|---|---|---|
-| `ghc -c` | 128 ms<br>80 MB | 188 ms<br>137 MB | 375 ms<br>310 MB | 733 ms<br>599 MB | 1.59 s<br>1.2 GB |
-| of which reading package databases | 4.5 ms (3%)<br>24 MB (30%) | 11 ms (6%)<br>46 MB (34%) | 35 ms (9%)<br>113 MB (36%) | 67 ms (9%)<br>224 MB (37%) | 146 ms (9%)<br>446 MB (38%) |
+  - For GHC, we ran `ghc -c` on `Distribution.Simple.Hpc`, and separately
+    measured [`readPackageDbForGhc`](https://gitlab.haskell.org/ghc/ghc/-/blob/aefa0c1b9034e1d50950efbf4f40eb24394bd10d/libraries/ghc-boot/GHC/Unit/Database.hs#L397)
+    by direct invocation.
+  - For Cabal, we ran `Setup configure` on `Cabal`, and separately measured
+    [`getInstalledPackages`](https://github.com/haskell/cabal/blob/8d1f5a33662be0db0654061fb53fb00e3f4417e0/Cabal/src/Distribution/Simple/GHC.hs#L470)
+    by direct invocation (this leaves out `ghc-pkg`'s allocations).
 
-| Cabal | 1,000 units | 2,000 units | 5,000 units | 10,000 units | 20,000 units |
-|---|---|---|---|---|---|
-| `Setup configure` | 1.27 s<br>4.6 GB | 1.94 s<br>8.9 GB | 3.88 s<br>21.6 GB | 7.17 s<br>42.7 GB | 13.5 s<br>85.0 GB |
-| of which `ghc-pkg` rendering UDs as text | 284 ms (22%)<br>1.5 GB (33%) | 565 ms (29%)<br>3.0 GB (33%) | 1.36 s (35%)<br>7.3 GB (34%) | 2.65 s (37%)<br>14.6 GB (34%) | 5.57 s (41%)<br>29.1 GB (34%) |
-| of which Cabal parsing that text | 435 ms (34%)<br>2.9 GB (63%) | 830 ms (43%)<br>5.7 GB (64%) | 2.03 s (52%)<br>14.0 GB (65%) | 4.15 s (58%)<br>27.9 GB (65%) | 7.67 s (57%)<br>55.7 GB (66%) |
+(We also applied two custom patches to `ghc-pkg` to pick some low-hanging fruit,
+improving its performance.)
 
 The absolute figures don't matter much (they depend on the machine); what's
 important here are the asymptotics and the relative cost of reading from package
@@ -182,8 +178,8 @@ accounts for at most 10% of that runtime. The rest is GHC building its [`UnitSta
 from every unit up front (including hidden units), which is not our concern here.
 
 The central observation is how much more Cabal pays than GHC to read the same
-information from the package database: at 20,000 units, GHC spends 146 ms and
-446 MB reading the databases, while Cabal spends 13 s and 85 GB (!),
+information from the package database: at 16,000 units, GHC spends 127 ms and
+357 MB reading the databases, while Cabal spends 10.6 s and 44.6 GB (!),
 and nearly all of it is for irrelevant units (that the package does not depend
 on).
 
