@@ -332,60 +332,70 @@ From the above analysis we derive the following requirements.
 
 ## Proposal
 
-Not written yet. The proposal has two parts: an extension to the Cabal
-specification, which is not tied to any compiler, and a description of how
-GHC and the existing tools would adopt it.
+The proposal consists of two separate components:
 
-### Part 1: extension to the specification
+  - an extension of the Cabal specification, filling in what the original
+    left out: what the fields of a unit description are and how they may
+    change, and which queries a package database answers;
+  - a storage format for package databases.
 
-Roughly:
+### Extension to the Cabal specification
 
-  - **Unit descriptions.** Each unit description is specified by field/value
-    pairs, in which:
-    - fields are identified by name, with the same names as the textual format;
-    - all fields are optional, in the sense that writers may leave any of them out;
-    - a writer can mark a field as one that readers must understand, so that a
-      reader which sees a field it does not understand knows not to proceed.
+#### Unit descriptions
 
-    This is independent of the encoding, and the textual format will need to be
-    updated for "must understand" marks.
+Each unit description is specified by field/value pairs, in which fields are
+identified by name.  
+All fields are optional, in the sense that writers may leave any of them out.  
+Writers can mark a field as one that readers must understand, so that a
+reader which sees a field it does not understand knows not to proceed.
 
-  - **Fields.** Some shared registry for fields that everyone agrees on. Once a field is
-    introduced, its meaning becomes set in stone. Versioning works by introducing
-    new fields instead of changing existing fields.
+The meaning of a field is defined by a shared registry. Once a field is
+introduced, its meaning becomes set in stone.  
+Versioning works by introducing new fields instead of changing existing
+fields.  
+Private fields are another matter and can be added unilaterally; they must be
+preserved by all tooling.
 
-    Private fields are another matter and can be added unilaterally
-    (e.g. `x-...` fields in Cabal).
+#### Extensions to the query language
 
-  - **Queries.** Which read operations are supported by package databases:
-    - given a set of unit ids, read a chosen set of fields of each of them;
-    - read a chosen set of fields of every unit;
-    - determine whether the database has changed.
+The query language is extended with selective queries, both over rows and columns:
 
-    TODO: do we require `hc-pkg` to support these? If so, do we also expose the
-    binary encoding via `hc-pkg`?
+  - Rows: given a set of unit ids, read a chosen set of fields of each of them.
 
-    TODO: do we allow queries that pass a stack of package databases?
+  - Columns: read a chosen set of fields of every unit.
 
-  - **Package database format.** A format which supports separate sections
-    (either within a single file or in multiple files), containing at least:
-      - a public section containing unit descriptions
-      - some kind of "index" section to speed up selective queries.
-    Compilers remain free to have their own private sections.
+The queries must also support the following:
 
-  - **Library.** A Haskell library implementing the format which does not know
-    about any specific field names.
+  - A stack of package databases.
 
-    The library exposes each database's `${pkgroot}` (like `ghc-pkg dump` does
-    today).
+  - Dependency closure (e.g. "read the fields of the transitive dependencies of
+    these unit ids).
 
-### Part 2: adoption
+It must also be possible to quickly determine whether the database has changed.
 
-  - `ghc-pkg` imports the library and uses it to write descriptions and to read
-    them back. It gains the selective queries.
+### A binary storage format for package databases
 
-  - `Cabal` uses it to read descriptions directly. `Cabal-syntax` needs to
-    pass on fields it does not know, for `ghc-pkg`'s sake.
+We introduce a documented, versioned storage format for unit descriptions,
+designed for fast selective queries. This format comes with a Haskell library
+implementing it.
+
+Every Haskell compilers that implements the specification must use this format.
+This does not preclude them from storing private data suited to their own needs
+alongside it.
+
+
+## Impact
+
+  - `ghc-pkg` stores unit descriptions in the common format, using the
+    library, and implements the selective queries with it. This replaces its
+    own section of `package.cache`, whose format depends on the version of
+    `Cabal-syntax` it was built with.
+
+  - `Cabal` calls the library instead of running `ghc-pkg`. `Cabal-syntax`
+    needs to pass on fields it does not know, for `ghc-pkg`'s sake.
+
+  - Other Haskell compilers implement the new queries in their `hc-pkg`,
+    either with the common format or over their own storage.
 
   - `ghc` is free to use it or not. (Probably it won't: it'll want to use its
     own private section.)
@@ -396,10 +406,11 @@ Roughly:
 
 ### Open questions
 
-The main questions are:
+The main questions are about the specific binary format:
 
-  - Everything in one file or in multiple files?
   - Which encoding to use?
+  - How is it laid out on disk (e.g. for GHC: inside `package.cache`, or in a
+    file alongside it)?
 
 Approaches I have considered, most plausible first:
 
