@@ -1,5 +1,10 @@
 # A binary format for installed package descriptions
 
+TODO: overly focused on "binary format" when the real issue is providing Cabal a
+first-class way to read the data, which is not just about text slowness but
+also about support for selective queries.
+
+
 ## Summary
 
 The Cabal specification defines the *installed package description* (or IPD) as
@@ -17,10 +22,20 @@ in this format, and Cabal would read them from there directly, through a small
 library, without invoking `ghc-pkg` and without using a textual encoding,
 mirroring how GHC reads package databases today.
 
+
+TODO: add a section that is clear about what the Cabal specification says
+and how it leaves compilers free to do their own thing subject only to the
+requirement of the `hc-pkg` interface (e.g. MicroHs, which only has separate
+packages and no overarching database file.)
+
 ## Status quo
 
 To build a package `q` that depends on `p`, after `p` has already
 been installed, we proceed as follows:
+
+TODO: rephrase this more abstractly in a way that it only says things that are
+true for both the Setup CLI and the in-library interface. Limitations of the Setup
+CLI shouldn't be driving the proposal.
 
   - We configure `q` using Cabal, e.g. `./Setup configure`. This runs
     `ghc-pkg dump` (on whichever package databases have been specified, such as
@@ -82,7 +97,19 @@ for interacting with it via `ghc-pkg`. This does however mean that, while both
 `ghc` and `ghc-pkg` have in effect moved to a `Binary` encoding, `Cabal` is
 still forced to interact with package databases via text.
 
+
+TODO: the two sections are complementary, not "one follows from the other":
+
+  - No proper rules for changing unit descriptions (the history).
+    This would need to change for the textual format as well, presumably.
+  - Cabal has no proper read path (the benchmark data).
+
 ## Benchmark data
+
+TODO: change this to be like the prototypes where we measure directly the
+cost of the actual interaction with the package database. We can also provide
+some numbers of what the cost is nested inside (to see how much it costs proportionally) but the main numbers should be focused to exactly what is under
+investigation.
 
 The following benchmark data paints a stark picture of how well the status quo
 works for GHC and for Cabal.  
@@ -242,6 +269,9 @@ From the above analysis we derive the following requirements.
 
   - Can watch a single file to learn that a database changed.
 
+    TODO: "file" is wrong here, but there does need to be a way to be notified
+    of changes.
+
   - Non-Haskell users (Bazel, nix, Buck2) should be able to adapt to the new
     format without particular difficulties. (They should not *need* to adapt;
     it's opt-in for performance reasons.)
@@ -265,7 +295,11 @@ From the above analysis we derive the following requirements.
 
 ## Proposal
 
-TODO, but roughly:
+TODO: clearly delineate the abstract specification (not tied to any compiler)
+from the rest (e.g. the parts that explain how GHC, ghc-pkg, Cabal etc may adapt).
+
+
+Not written yet, but roughly:
 
   - A package database format which supports separate sections (either within
     a single file or in multiple files), containing at least:
