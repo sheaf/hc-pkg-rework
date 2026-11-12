@@ -422,13 +422,13 @@ Approaches I have considered, most plausible first:
     The downside is that we still need to read the full index for selective
     queries; see "Prototypes" below for some numbers.
 
-    We can do this either with a single `package.cache` file (containing GHC's
+    For GHC, this can be a single `package.cache` file (containing GHC's
     section followed by CBOR), or a separate file that is fully CBOR.
 
     `cborg` is already written and might just be lean enough to be able to
     become a boot package, so this makes it the most attractive to me.
 
-  - Store unit descriptions in a separate file in the [Apache Arrow](https://arrow.apache.org/)
+  - Store unit descriptions in the [Apache Arrow](https://arrow.apache.org/)
     format, as a single table:
       - One row per unit, sorted by unit id.
       - One named column per field:
@@ -452,9 +452,12 @@ Approaches I have considered, most plausible first:
     heavy dependency for Cabal to take on (realistically, GHC would continue to
     use its private file).
 
-  - Use a single file and remove the compiler private section entirely by using
-    an in-place format such as Cap'n Proto or FlexBuffers; these should be fast
-    enough to make GHC's private section redundant.
+    It is also a storage engine more than a format, so it does not fit
+    `hc-pkg` answering queries in the common format.
+
+  - Use an in-place format such as Cap'n Proto or FlexBuffers; these should be
+    fast enough that GHC could use it as well, making its private section
+    redundant.
 
     This seems too complex and also a heavy dependency for GHC.
 
