@@ -1,4 +1,4 @@
-# Direct access to installed package descriptions
+# A common format for unit descriptions
 
 ## Summary
 
@@ -21,11 +21,10 @@ may change over time, so past changes have silently broken older readers.
 We propose extending the specification with:
 
   - rules for how unit descriptions evolve,
-  - a package database format that build tools can read directly, with support
-    for selective queries.
+  - a common format for package databases with native support for selective
+    queries.
 
-All tools that work with `hc-pkg` today keep working, and compilers remain free
-to store whatever they like for their own use.
+All tools that work with `hc-pkg` today keep working.
 
 ## What the Cabal specification says
 
@@ -42,10 +41,6 @@ lays out the interface between Cabal and a Haskell compiler `hc`:
     "Registering a package with a compiler records the package information in
     some implementation-specific way; how it does so is not constrained by the
     Cabal."
-
-Crucially, any extension to the specification must preserve the compiler's
-freedom: the `hc-pkg` interface should remain the only thing a compiler is
-required to provide.
 
 As far as we are concerned, we find the specification to be incomplete in two
 significant ways:
@@ -81,7 +76,7 @@ as follows:
   2. Build `q`.
 
      Cabal only needs to know a few things about `p` at this stage, such as its
-     its include and library paths (e.g. to run preprocessors or `RPATH`
+     include and library paths (e.g. to run preprocessors or `RPATH`
      calculation).
 
      Then Cabal invokes a Haskell compiler to build `q`'s Haskell modules,
@@ -96,13 +91,10 @@ as follows:
 
 Cabal needs to know only a few things about `p` (and its transitive dependencies).
 Theoretically, Cabal could query `hc-pkg` one unit at a time, but that means
-one process invocation per unit; moreoever `ghc-pkg` today is not very efficient
+one process invocation per unit; moreover `ghc-pkg` today is not very efficient
 at answering repeated queries of this nature. In practice, Cabal asks for the
 unit descriptions of all units in the package database at once (e.g. using
 `ghc-pkg dump`) and then goes from there.
-
-  TODO: this highlights that just fixing this issue in ghc-pkg could get us
-  most of the way there, still at the cost of a process invocation though.
 
 The compiler is in a different position: it never goes through `hc-pkg`, and
 is free to read its own package database in whichever way it likes. How GHC
@@ -287,22 +279,7 @@ From the above analysis we derive the following requirements.
     format it likes, so that it can implement any optimisations it wants for
     its own access patterns.
 
-### Cabal requirements
-
-  - Selective access. Cabal must be able to obtain the unit descriptions of
-    the dependencies of a unit, without paying for a large package database
-    containing numerous irrelevant unit descriptions.
-
-  - No external process invocation required for read-only queries; it
-    should be done by an in-library call.  
-    This in turn means the library must have only `boot` package dependencies
-    and build with every GHC version that Cabal supports.
-
 ### Build tool requirements
-
-  - Support for concurrent reads and writes; atomicity of updates.
-
-  - Support for read-only package databases.
 
   - Can query a few fields from every unit in the package database.
 
@@ -313,8 +290,20 @@ From the above analysis we derive the following requirements.
     format without particular difficulties. (They should not *need* to adapt;
     it's opt-in for performance reasons.)
 
-  - Reproducibility: a given set of UDs should always result in the same bytes
-    on disk.
+  - Reproducibility: a given set of UDs should always result in the same
+    bytes.
+
+  - A build tool can read the package databases of every Haskell compiler in the
+    same way, with a single library; it needs no code specific to each compiler.
+
+### Cabal requirements
+
+  - The library must have only `boot` package dependencies and build with
+    every GHC version that Cabal supports.
+
+  - Selective access. Cabal must be able to obtain the unit descriptions of
+    the dependencies of a unit, without paying for a large package database
+    containing numerous irrelevant unit descriptions.
 
 ### General requirements
 
@@ -337,7 +326,7 @@ The proposal consists of two separate components:
   - an extension of the Cabal specification, filling in what the original
     left out: what the fields of a unit description are and how they may
     change, and which queries a package database answers;
-  - a storage format for package databases.
+  - a common binary format for package databases.
 
 ### Extension to the Cabal specification
 
@@ -356,6 +345,9 @@ fields.
 Private fields are another matter and can be added unilaterally; they must be
 preserved by all tooling.
 
+A package database is a collection of unit descriptions; it also comes with a
+stamp that changes whenever that set changes.
+
 #### Extensions to the query language
 
 The query language is extended with selective queries, both over rows and columns:
@@ -366,51 +358,54 @@ The query language is extended with selective queries, both over rows and column
 
 The queries must also support the following:
 
+  - Dependency closure (e.g. "read the fields of the transitive dependencies of
+    these unit ids").
+
   - A stack of package databases.
 
-  - Dependency closure (e.g. "read the fields of the transitive dependencies of
-    these unit ids).
+  - Reading the package database stamp.
 
-It must also be possible to quickly determine whether the database has changed.
+### A common binary format for package databases
 
-### A binary storage format for package databases
+We introduce a stable binary format for package databases. This format comes
+with a Haskell library, which implements the query language on top of the format.
 
-We introduce a documented, versioned storage format for unit descriptions,
-designed for fast selective queries. This format comes with a Haskell library
-implementing it.
+A Haskell compiler that implements the specification must ensure `hc-pkg`
+can answer the queries described above, returning data in this format.  
+A compiler may also store its package databases in this format on disk, at a
+location it documents. This allows build tools to look there and query them
+in-process, using the library, instead of querying `hc-pkg`.
 
-Every Haskell compilers that implements the specification must use this format.
-This does not preclude them from storing private data suited to their own needs
-alongside it.
-
+TODO: actually specify the format. See "Open questions" below.
 
 ## Impact
 
-  - `ghc-pkg` stores unit descriptions in the common format, using the
-    library, and implements the selective queries with it. This replaces its
-    own section of `package.cache`, whose format depends on the version of
-    `Cabal-syntax` it was built with.
+  - `ghc-pkg` writes each package database in the common format whenever the
+    database changes, as it does today for `package.cache`, and answers the
+    selective queries from it. This replaces `ghc-pkg`'s own section of
+    `package.cache`, whose format depends on the version of `Cabal-syntax` it
+    was built with. The `.conf` files and GHC's section are unaffected.
 
   - `Cabal` calls the library instead of running `ghc-pkg`. `Cabal-syntax`
     needs to pass on fields it does not know, for `ghc-pkg`'s sake.
 
-  - Other Haskell compilers implement the new queries in their `hc-pkg`,
-    either with the common format or over their own storage.
+    For compilers that don't implement this proposal (e.g. older compilers),
+    Cabal keeps reading package databases as it does today.
 
-  - `ghc` is free to use it or not. (Probably it won't: it'll want to use its
-    own private section.)
+  - Other Haskell compilers make their package databases available in the
+    common format, and implement the new queries in their `hc-pkg`.
 
   - Other tools (Bazel, nix, Buck2) are not broken (they can continue to use
     the textual interface), but can adapt to the new format for its performance
     benefits.
 
-### Open questions
+## Open questions
 
-The main questions are about the specific binary format:
+The main questions are about the common format:
 
   - Which encoding to use?
-  - How is it laid out on disk (e.g. for GHC: inside `package.cache`, or in a
-    file alongside it)?
+  - For GHC: where does `ghc-pkg` keep it (e.g. inside `package.cache`, or in
+    a file alongside it)?
 
 Approaches I have considered, most plausible first:
 
