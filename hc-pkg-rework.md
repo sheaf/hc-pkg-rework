@@ -222,11 +222,11 @@ is a combination of [stuff, structure, properties](https://ncatlab.org/nlab/show
 | Isomorphic | free-text fields [from `String` to `ShortText`](https://github.com/haskell/cabal/commit/bd2d0b2391d5156f93b36b677819e929a0b04ffd) (2019); [`UnitId` made abstract](https://github.com/haskell/cabal/commit/579fd676a6f066775dcce9427c8463d0dbae101f) (2016) | fields [from `String` to `ShortText`](https://gitlab.haskell.org/ghc/ghc/-/commit/7fdcce6d4d13a10a1b2336c1d40482c64dba664d) (2020) and [renamed](https://gitlab.haskell.org/ghc/ghc/-/commit/10a2ba90aa6a788677104cc43318c66f46e2e2b0) (2020) |
 | Stuff added | Backpack's indefinite and instantiated units: [`indefinite` and `instantiated-with`](https://github.com/haskell/cabal/commit/3de0e4c43d17a78a9ef261f11619e8cdbb549f85) (2016) | the same units, with [recursive unit ids](https://gitlab.haskell.org/ghc/ghc/-/commit/00b530d5402aaa37e4085ecdcae0ae54454736c1) (8.2) |
 | Stuff removed | none | none |
-| Structure added | [`extra-ghci-libraries`](https://github.com/haskell/cabal/commit/b0593259ad4df9eacbe92f8cff6c2158776cf068) (2006), [`synopsis`](https://github.com/haskell/cabal/commit/0cfef5e21242e89a08747e721b0f584f0e0da450) (2011), [`trusted`](https://github.com/haskell/cabal/commit/31fce20bf6a0191e26e640d1c464deea00c8ac4d) (2011), [`data-dir`](https://github.com/haskell/cabal/commit/7fa8f88413c10af130029d959595c54b959da52c) (2014), [`pkgroot`](https://github.com/haskell/cabal/commit/b9c698eaa2d736be189940b8d3f4895c6f8f3c38) (2014), [`abi`](https://github.com/haskell/cabal/commit/b083151f2a01ad7245f21502fd20f21189ab7665) (2015), [`dynamic-library-dirs`](https://github.com/haskell/cabal/commit/d2da65587b153df69bb9cdb6aeccc46f2b52fba8) (2016), [`abi-depends`](https://github.com/haskell/cabal/commit/b45332b254b523c568861cf1f48185d8b305a385) (2016; its values are pairs), [`package-name` and `lib-name`](https://github.com/haskell/cabal/commit/14b7cf16fe75de60dbbd16e0cded79c58b554dfd) (2017), [`cxx-options`](https://github.com/haskell/cabal/commit/23d8dcd3a709ef163bf917443ac47092a1ec79a6) (2018), [`visibility`](https://github.com/haskell/cabal/commit/9f2867c2123efb4255c6ebf67ac5ea6f346719a9) (2018), [`library-dirs-static` and `extra-libraries-static`](https://github.com/haskell/cabal/commit/bf32602db5770a312fe632b997ff9b7c7e4d0329) (2019), [`bytecode-library-dirs`](https://github.com/haskell/cabal/commit/11e3a109c9f9fb3ff99576e7a87dc1c6b8fb66be) (2025).<br>Also: `license` [became an SPDX expression](https://github.com/haskell/cabal/commit/ffbfafd6a0b5ee2558914bb792a9b6e5baf0aaba) (2017) | [`abi-depends`](https://gitlab.haskell.org/ghc/ghc/-/commit/ee4e1654c31b9c6f6ad9b19ece25f040bbbcbd72) and [`dynamic-library-dirs`](https://gitlab.haskell.org/ghc/ghc/-/commit/f41a8a369796985a75dd618b969292e1e7033112) (8.2); [bytecode library directories](https://gitlab.haskell.org/ghc/ghc/-/commit/8f9ae3397dbcbb4b0bd7a574ffc6b1fbaa137b6c) and [static library fields](https://gitlab.haskell.org/ghc/ghc/-/commit/1ac1a54108cc20a55acfb3ff722bc10593ab965b) (10.0) |
+| Structure added | [`extra-ghci-libraries`](https://github.com/haskell/cabal/commit/b0593259ad4df9eacbe92f8cff6c2158776cf068) (2006), [`synopsis`](https://github.com/haskell/cabal/commit/0cfef5e21242e89a08747e721b0f584f0e0da450) (2011), [`trusted`](https://github.com/haskell/cabal/commit/31fce20bf6a0191e26e640d1c464deea00c8ac4d) (2011), [`data-dir`](https://github.com/haskell/cabal/commit/7fa8f88413c10af130029d959595c54b959da52c) (2014), [`abi`](https://github.com/haskell/cabal/commit/b083151f2a01ad7245f21502fd20f21189ab7665) (2015), [`dynamic-library-dirs`](https://github.com/haskell/cabal/commit/d2da65587b153df69bb9cdb6aeccc46f2b52fba8) (2016), [`abi-depends`](https://github.com/haskell/cabal/commit/b45332b254b523c568861cf1f48185d8b305a385) (2016; its values are pairs), [`package-name` and `lib-name`](https://github.com/haskell/cabal/commit/14b7cf16fe75de60dbbd16e0cded79c58b554dfd) (2017), [`cxx-options`](https://github.com/haskell/cabal/commit/23d8dcd3a709ef163bf917443ac47092a1ec79a6) (2018), [`visibility`](https://github.com/haskell/cabal/commit/9f2867c2123efb4255c6ebf67ac5ea6f346719a9) (2018), [`library-dirs-static` and `extra-libraries-static`](https://github.com/haskell/cabal/commit/bf32602db5770a312fe632b997ff9b7c7e4d0329) (2019), [`bytecode-library-dirs`](https://github.com/haskell/cabal/commit/11e3a109c9f9fb3ff99576e7a87dc1c6b8fb66be) (2025). | [`abi-depends`](https://gitlab.haskell.org/ghc/ghc/-/commit/ee4e1654c31b9c6f6ad9b19ece25f040bbbcbd72) and [`dynamic-library-dirs`](https://gitlab.haskell.org/ghc/ghc/-/commit/f41a8a369796985a75dd618b969292e1e7033112) (8.2); [bytecode library directories](https://gitlab.haskell.org/ghc/ghc/-/commit/8f9ae3397dbcbb4b0bd7a574ffc6b1fbaa137b6c) and [static library fields](https://gitlab.haskell.org/ghc/ghc/-/commit/1ac1a54108cc20a55acfb3ff722bc10593ab965b) (10.0) |
 | Structure removed | `hugs-options`, no longer in the type but [still accepted by the parser](https://github.com/haskell/cabal/blob/8d1f5a33662be0db0654061fb53fb00e3f4417e0/Cabal-syntax/src/Distribution/Types/InstalledPackageInfo/FieldGrammar.hs#L81) | none |
 | Property added | module names [typed as `ModuleName`](https://github.com/haskell/cabal/commit/fa5be93f1457e8b4addd9eba8be77bdaccf396fc) (2015) | none |
 | Property removed | Every item of `depends` is a package name and version: [`id` added, and `depends` changed from package ids to installed package ids](https://github.com/haskell/cabal/commit/b1d6a488a8ed68d84c6967f6e4ff733f66827e34) (2009).<br>Every item of `exposed-modules` is a plain module name: entries [gained re-export targets](https://github.com/haskell/cabal/commit/1f8a0a20c7a010b50fbafc0effde9bcd663d8716) (2014). | At most one entry per package name and version: [`ghc-pkg --enable-multi-instance`](https://gitlab.haskell.org/ghc/ghc/-/commit/dd3a7245d4d557b9e19bfa53b0fb2733c6fd4f88) (7.10) |
-| Meaning changed | How a package is identified: package keys, component ids and unit ids, [2014](https://github.com/haskell/cabal/commit/41610a0b5ae80067a836d8dd0f6640f320aaf1d9), [2015](https://github.com/haskell/cabal/commit/b083151f2a01ad7245f21502fd20f21189ab7665), [2016](https://github.com/haskell/cabal/commit/ef41f44e060ba4a8333d99c7b4c8fa741c4b8fab) | Package keys [replaced by unit ids](https://gitlab.haskell.org/ghc/ghc/-/commit/b92a51f5e235fc22a9ae0d76735b50f095665fb7) (8.0) |
+| Meaning changed | How a package is identified: package keys, component ids and unit ids, [2014](https://github.com/haskell/cabal/commit/41610a0b5ae80067a836d8dd0f6640f320aaf1d9), [2015](https://github.com/haskell/cabal/commit/b083151f2a01ad7245f21502fd20f21189ab7665), [2016](https://github.com/haskell/cabal/commit/ef41f44e060ba4a8333d99c7b4c8fa741c4b8fab).<br>`license` [became an SPDX expression](https://github.com/haskell/cabal/commit/ffbfafd6a0b5ee2558914bb792a9b6e5baf0aaba) or a legacy license name (2017) | Package keys [replaced by unit ids](https://gitlab.haskell.org/ghc/ghc/-/commit/b92a51f5e235fc22a9ae0d76735b50f095665fb7) (8.0) |
 
 Almost all changes were non-breaking in principle:
 
@@ -249,6 +249,11 @@ As for the breaking changes:
     Between 2014 and 2016, the move to unit ids fundamentally changed how
     packages are identified. [GHC 8.0's release notes](https://gitlab.haskell.org/ghc/ghc/-/blob/4986837f8168cacf95c24fecc84d7b36c47f3c11/docs/users_guide/8.0.1-notes.rst#L12-19)
     documented that this required a new Cabal version to be used.  
+
+  - In 2017, `license` started to be used for SPDX license expressions alongside
+    legacy license names. The two overlap; for example Cabal reads the legacy
+    `MIT` license as if it were the SPDX `MIT` license. In theory this should
+    have become a new field as well, although this is more of a technicality.
 
 The textual format never properly accounted for these breakages: at best, an
 older reader got a warning (and not even that for the `depends` (2009) change), but
@@ -291,7 +296,8 @@ From the above analysis we derive the following requirements.
     it's opt-in for performance reasons.)
 
   - Reproducibility: a given set of UDs should always result in the same
-    bytes.
+    bytes. In particular, where a package database is stored on disk should not
+    affect its contents.
 
   - A build tool can read the package databases of every Haskell compiler in the
     same way, with a single library; it needs no code specific to each compiler.
@@ -336,7 +342,7 @@ The proposal consists of two separate components:
 
 A package database consists of the following:
 
-  - a collection of unit descriptions
+  - a set of unit descriptions, at most one per unit id
   - a stamp that changes whenever that collection changes in any way,
     expressible as a pure function of those unit descriptions (e.g. a hash).
   - derived data such as indices for faster search operations, which records
@@ -349,15 +355,19 @@ All fields are optional, in the sense that writers may leave any of them out.
 Writers can mark a field as one that readers must understand, so that a
 reader which sees a field it does not understand knows not to proceed.
 
-The meaning of a field is defined by a shared registry. Once a field is
-introduced, its meaning becomes set in stone.  
+The meaning of each field is defined by a shared registry. In particular, each
+field must have a standalone meaning: a field may refer to other units by unit
+id, but not e.g. index into other fields.  
+The registry also defines what it means for each field to be absent
+(e.g. no dependencies for `depends`), which is equally set in stone.  
 Versioning works by introducing new fields instead of changing existing
 fields.  
-Private fields are another matter and can be added unilaterally; they must be
-preserved by all tooling.
+Private fields are another matter and can be added unilaterally; they are kept
+under the `x-` namespace and must be preserved by all tooling.
 
-A package database is a collection of unit descriptions; it also comes with a
-stamp that changes whenever that set changes.
+Paths in unit descriptions may be relative to the location of the package
+database, using `${pkgroot}`. The package root is not a field: it is determined
+by where the database is; readers expand `${pkgroot}` themselves.
 
 #### Extensions to the query language
 
@@ -372,7 +382,8 @@ The queries must also support the following:
   - Dependency closure (e.g. "read the fields of the transitive dependencies of
     these unit ids").
 
-  - A stack of package databases.
+  - A stack of package databases, in which a unit description in a later
+    database shadows any with the same unit id in earlier ones.
 
   - Reading the package database stamp.
 
@@ -446,11 +457,12 @@ Approaches I have considered, most plausible first:
         - A text field is an array of offsets into a shared buffer of bytes.
         - A list-valued field is an array of offsets into a column of strings.
       - A field can be omitted by using the separate "null" bitmap.
-      - Use column annotations to indicate "must understand" fields.
+      - Use custom metadata to indicate "must understand" fields.
 
     Apache Arrow values cannot be recursive, so representing Backpack
-    instantiations requires breaking the recursion explicitly. Straightforward
-    but perhaps not very elegant.
+    instantiations requires breaking the recursion explicitly, within each
+    individual field that has such recursion.
+    Straightforward, but perhaps not very elegant.
 
     A reader finds a unit by binary search on the unit id column and reads the
     fields it wants directly from the arrays, with nothing to decode and no
