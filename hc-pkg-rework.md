@@ -311,13 +311,15 @@ From the above analysis we derive the following requirements.
   Haskell compilers), Cabal, `cabal-install`, other build tools (Bazel, nix,
   Buck2).
 
-- For performance reasons, it should be possible to add indexes to a database
-  later without breaking existing readers. Examples:
+- Any tool can add derived data (of any shape) to a database after the fact,
+  without breaking existing readers or writers. For example:
 
     - GHC asks "which units provide module `M`", which wants an index from
       module to unit.
     - `cabal-install` reads a few fields from every unit, which wants those
       fields stored as database columns.
+
+  A mechanism should exist to ensure one doesn't use stale derived data.
 
 ## Proposal
 
@@ -330,7 +332,16 @@ The proposal consists of two separate components:
 
 ### Extension to the Cabal specification
 
-#### Unit descriptions
+#### Package databases
+
+A package database consists of the following:
+
+  - a collection of unit descriptions
+  - a stamp that changes whenever that collection changes in any way,
+    expressible as a pure function of those unit descriptions (e.g. a hash).
+  - derived data such as indices for faster search operations, which records
+    the stamp of the unit descriptions it was computed from, and is only
+    usable when it matches the current database stamp.
 
 Each unit description is specified by field/value pairs, in which fields are
 identified by name.  
@@ -429,15 +440,17 @@ Approaches I have considered, most plausible first:
     become a boot package, so this makes it the most attractive to me.
 
   - Store unit descriptions in the [Apache Arrow](https://arrow.apache.org/)
-    format, as a single table:
+    format:
       - One row per unit, sorted by unit id.
       - One named column per field:
         - A text field is an array of offsets into a shared buffer of bytes.
         - A list-valued field is an array of offsets into a column of strings.
       - A field can be omitted by using the separate "null" bitmap.
       - Use column annotations to indicate "must understand" fields.
-      - Values cannot be recursive, so a Backpack unit id with instantiations
-        would be stored as text.
+
+    Apache Arrow values cannot be recursive, so representing Backpack
+    instantiations requires breaking the recursion explicitly. Straightforward
+    but perhaps not very elegant.
 
     A reader finds a unit by binary search on the unit id column and reads the
     fields it wants directly from the arrays, with nothing to decode and no
