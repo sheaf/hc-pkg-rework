@@ -57,6 +57,9 @@ significant ways:
        - `field`: one field of one unit,
        - `list`: the names of all units (without any fields).
 
+     In practice, this gap was filled by `ghc-pkg dump` (which Cabal has relied
+     on since 2008), but it's a crude solution.
+
 ## Status quo
 
 Suppose we want to build package `q` which depends on `p`. Assume we've already
@@ -80,8 +83,9 @@ as follows:
      calculation).
 
      Then Cabal invokes a Haskell compiler to build `q`'s Haskell modules,
-     telling it which package databases to use. The compiler needs to know
-     which modules `p` provides, where to find its interface files, etc.
+     telling it exactly which package databases to use and which units are
+     involved. In turn, the compiler needs to know which modules `p` provides,
+     where to find its interface files, etc.
 
   3. Register `q` into a specific package database.
 
@@ -167,7 +171,9 @@ databases.
 
 `ghc -c` slows down as the package database grows, but reading the database
 accounts for at most 10% of that runtime. The rest is GHC building its [`UnitState`](https://gitlab.haskell.org/ghc/ghc/-/blob/19ff36f2aede0ca2e554016ff22c71e73aa9803b/compiler/GHC/Unit/State.hs#L355)
-from every unit up front (including hidden units), which is not our concern here.
+from every unit up front (including hidden units). To avoid this, GHC would need
+to build up its `UnitState` using only the transitive dependencies of the units
+it cares about.
 
 The central observation is how much more Cabal pays than GHC to read the same
 information from the package database: at 16,000 units, GHC spends 127 ms and
@@ -307,25 +313,26 @@ From the above analysis we derive the following requirements.
   - The library must have only `boot` package dependencies and build with
     every GHC version that Cabal supports.
 
-  - Selective access. Cabal must be able to obtain the unit descriptions of
-    the dependencies of a unit, without paying for a large package database
-    containing numerous irrelevant unit descriptions.
-
 ### General requirements
 
-- Existing released tools must keep working. This includes GHC (and other
-  Haskell compilers), Cabal, `cabal-install`, other build tools (Bazel, nix,
-  Buck2).
+  - Selective access. Tools must be able to obtain the unit descriptions of
+    the dependencies of a set of units, without paying for a large package
+    database containing numerous irrelevant unit descriptions.
 
-- Any tool can add derived data (of any shape) to a database after the fact,
-  without breaking existing readers or writers. For example:
-
-    - GHC asks "which units provide module `M`", which wants an index from
-      module to unit.
-    - `cabal-install` reads a few fields from every unit, which wants those
-      fields stored as database columns.
-
-  A mechanism should exist to ensure one doesn't use stale derived data.
+  - Existing released tools must keep working. This includes GHC (and other
+    Haskell compilers), Cabal, `cabal-install`, other build tools (Bazel, nix,
+    Buck2).
+  
+  - Any tool can add derived data (of any shape) to a database after the fact,
+    without breaking existing readers or writers. For example:
+  
+      - GHC asks "which units provide module `M`" (e.g. for error messages like
+        "module M is in the hidden package p"), which wants an index from
+        module to unit.
+      - `cabal-install` reads a few fields from every unit, which wants those
+        fields stored as database columns.
+  
+    A mechanism should exist to ensure one doesn't use stale derived data.
 
 ## Proposal
 
@@ -389,8 +396,11 @@ The queries must also support the following:
 
 ### A common binary format for package databases
 
-We introduce a stable binary format for package databases. This format comes
-with a Haskell library, which implements the query language on top of the format.
+We introduce a stable binary format for individual unit descriptions and for
+package databases (consisting of a collection of unit descriptions, together
+with a stamp and additional derived data).  
+This format comes with a Haskell library, which implements the query language
+on top of the format.
 
 A Haskell compiler that implements the specification must ensure `hc-pkg`
 can answer the queries described above, returning data in this format.  
