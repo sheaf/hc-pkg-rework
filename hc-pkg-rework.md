@@ -301,8 +301,9 @@ From the above analysis we derive the following requirements.
     format without particular difficulties. (They should not *need* to adapt;
     it's opt-in for performance reasons.)
 
-  - Reproducibility: a given set of UDs should always result in the same
-    bytes. In particular, where a package database is stored on disk should not
+  - Reproducibility: a given set of UDs should always result in the same bytes,
+    whichever tool wrote them, even when the tool does not know all of their
+    fields. Moreoever, where a package database is stored on disk should not
     affect its contents.
 
   - A build tool can read the package databases of every Haskell compiler in the
@@ -357,7 +358,8 @@ A package database consists of the following:
     usable when it matches the current database stamp.
 
 Each unit description is specified by field/value pairs, in which fields are
-identified by name.  
+identified by name. Fields are sorted textually (that is, sorted according to
+`Ord Text`).  
 All fields are optional, in the sense that writers may leave any of them out.  
 Writers can mark a field as one that readers must understand, so that a
 reader which sees a field it does not understand knows not to proceed.
