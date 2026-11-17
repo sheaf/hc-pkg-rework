@@ -419,7 +419,9 @@ The proposal consists of two separate components:
 Each unit description is specified by field/value pairs, in which fields are
 identified by name. Fields are sorted textually (that is, sorted according to
 `Ord Text`).  
-All fields are optional, in the sense that writers may leave any of them out.  
+All fields except the unit id (the field named `id`) are optional, in the sense
+that writers may leave any of them out, and the registry never makes any other
+field a required field.  
 Writers can mark a field as one that readers must understand, so that a
 reader which sees a field it does not understand knows not to proceed.
 
