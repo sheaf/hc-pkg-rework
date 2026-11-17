@@ -186,6 +186,35 @@ still forced to interact with package databases via text. The information Cabal
 wants is already stored in binary form (twice!), but neither copy has a format
 that anyone other than its writer can rely on.
 
+## Ways
+
+A unit can be compiled in several *ways*, such as "profiling" or "dynamic". Code
+compiled in one way can only be used together with code compiled in the same
+way: building `q` with profiling requires `p` to have been built with profiling
+as well.
+
+What complicates things is that the ways of a unit are seldom all needed from
+the start. Typically, everything is first built in the vanilla way, and
+profiling is only asked for later on. At that point, the least amount of work
+would be to build all libraries in the profiling way, while continuing to use
+the already-built vanilla libraries. This is not possible today, for two reasons:
+
+  - When a unit is registered, its unit description does not say which ways the
+    unit was built with. The compiler finds that out by looking for the files of
+    the way it needs. There is no means of recording that another way has been
+    built since.  
+    `cabal-install` instead computes unit ids that depend on which ways were
+    requested, as well as on the unit ids of dependencies. Asking for
+    profiling thus gives a new unit id to every unit involved, and each of
+    these new units is built in full: its non-profiling libraries, which
+    already exist under the old unit id, are compiled and stored a second
+    time alongside the profiling ones.
+
+  - A unit description has a single `abi` field, yet the ABI of a unit can
+    differ from one way to another (e.g. profiling with automatically added
+    cost centres changes it). Cabal arbitrarily choose the value of the `abi`
+    field from one of the ways that were built.
+
 ## Benchmarks: reading from a package database
 
 We measured how much work is spent reading off information from a package
@@ -371,6 +400,11 @@ From the above analysis we derive the following requirements.
   - Existing released tools must keep working. This includes GHC (and other
     Haskell compilers), Cabal, `cabal-install`, other build tools (Bazel, nix,
     Buck2).
+
+  - Nothing in a package database is ever modified in place. In particular,
+    recording that an additional way of a unit has been built must leave
+    everything already in the package database untouched, including when
+    several builds do so at the same time.
   
   - Any tool can add derived data (of any shape) to a database after the fact,
     without breaking existing readers or writers. For example:
@@ -388,22 +422,16 @@ From the above analysis we derive the following requirements.
 The proposal consists of two separate components:
 
   - an extension of the Cabal specification, filling in what the original
-    left out: what the fields of a unit description are and how they may
-    change, and which queries a package database answers;
+    left out:
+      - what the fields of a unit description are, and how they may change;
+      - the contents of a package database: unit descriptions and way
+        descriptions,
+      - which queries a package database answers;
   - a common binary format for package databases.
 
 ### Extension to the Cabal specification
 
-#### Package databases
-
-A package database consists of the following:
-
-  - a set of unit descriptions, at most one per unit id
-  - a stamp that changes whenever that collection changes in any way,
-    expressible as a pure function of those unit descriptions (e.g. a hash).
-  - derived data such as indices for faster search operations, which records
-    the stamp of the unit descriptions it was computed from, and is only
-    usable when it matches the current database stamp.
+#### Unit descriptions
 
 Each unit description is specified by field/value pairs, in which fields are
 identified by name. Fields are sorted textually (that is, sorted according to
@@ -424,15 +452,54 @@ under the `x-` namespace and must be preserved by all tooling.
 
 Paths in unit descriptions may be relative to the location of the package
 database, using `${pkgroot}`. The package root is not a field: it is determined
-by where the database is; readers expand `${pkgroot}` themselves.
+by where the database is; readers expand `${pkgroot}` themselves.  
+The fields that hold installation directories (`import-dirs`, `library-dirs`,
+`data-dir`, etc.) could be left out altogether for units that follow an agreed
+directory layout, as `pkg-config` does by deriving paths from a single
+`prefix`. This proposal does not define such a layout.
+
+#### Way descriptions
+
+A way description consists of:
+
+  - the unit id of the unit it belongs to,
+  - the way, as text chosen by the compiler and only ever compared for
+    equality (e.g. `"p"` for profiling, `"p_dyn"` for profiling dynamic, an
+    empty string for the vanilla way),
+  - field/value pairs, with fields defined by the registry under the same
+    rules as the fields of unit descriptions. The registry initially defines a
+    single such field, `abi`: the ABI hash of the unit in that way.
+
+The `abi` field of unit descriptions is superseded by the `abi` field of way
+descriptions. It remains in the registry for the benefit of existing readers.
+
+#### Package databases
+
+A package database consists of the following:
+
+  - a set of unit descriptions, at most one per unit id,
+  - a set of way descriptions, at most one per unit id and way,
+  - for each of these two sets, a stamp that changes whenever the set changes
+    in any way, expressible as a pure function of the records in the set (e.g.
+    a hash),
+  - derived data such as indices for faster search operations, which records
+    the stamps of the sets it was computed from, and is only usable when they
+    match the current stamps.
+
+Records are immutable. A package database supports two write operations:
+adding a record and removing a record.
 
 #### Extensions to the query language
 
-The query language is extended with selective queries, both over rows and columns:
+The query language is extended with selective queries, over both rows and
+columns:
 
-  - Rows: given a set of unit ids, read a chosen set of fields of each of them.
+  - Rows: given a set of keys, read a chosen set of fields of the record with
+    each key. (The key of a unit description is its unit id; the key of a way
+    description is its unit id together with its way.)
 
-  - Columns: read a chosen set of fields of every unit.
+  - Columns: read a chosen set of fields of every unit description (or of
+    every way description).
 
 The queries must also support the following:
 
@@ -442,13 +509,13 @@ The queries must also support the following:
   - A stack of package databases, in which a unit description in a later
     database shadows any with the same unit id in earlier ones.
 
-  - Reading the package database stamp.
+  - Reading the package database stamps.
 
 ### A common binary format for package databases
 
-We introduce a stable binary format for individual unit descriptions and for
-package databases (consisting of a collection of unit descriptions, together
-with a stamp and additional derived data).  
+We introduce a stable binary format for individual records and for package
+databases (consisting of unit descriptions and way descriptions, together with
+their stamps and additional derived data).  
 This format comes with a Haskell library, which implements the query language
 on top of the format.
 
@@ -466,7 +533,11 @@ TODO: actually specify the format. See "Open questions" below.
     database changes, as it does today for `package.cache`, and answers the
     selective queries from it. This replaces `ghc-pkg`'s own section of
     `package.cache`, whose format depends on the version of `Cabal-syntax` it
-    was built with. The `.conf` files and GHC's section are unaffected.
+    was built with. The `.conf` files and GHC's section are unaffected.  
+
+    `ghc-pkg` also gains commands to register and unregister way descriptions.  
+    Its `expose`, `hide` and `trust` commands keep working, by removing a unit
+    description and adding a different one.
 
   - `Cabal` calls the library instead of running `ghc-pkg`. `Cabal-syntax`
     needs to pass on fields it does not know, for `ghc-pkg`'s sake.
