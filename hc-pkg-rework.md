@@ -353,6 +353,10 @@ From the above analysis we derive the following requirements.
     access patterns, without requiring any coordination with any other tooling,
     and without breaking existing readers or writers.
 
+    Computing derived data must not require reading the package database in
+    full: for example, an index from package names to units only needs the
+    package name of every unit.
+
   - The database should support a mechanism to let build tools know that it has
     changed since they last read it.
 
