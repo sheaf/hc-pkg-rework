@@ -111,7 +111,8 @@ another library `p`. Today, that works as follows:
      Cabal writes down `q`'s unit description, for the benefit of whichever
      tool goes through these steps for a package that depends on `q`.
 
-We can summarise the queries as follows:
+Only the last step involves writing to a package database. Everything else
+requires reading information from the package database:
 
 | Units selected by | Question | Asked by |
 |---|---|---|
@@ -119,10 +120,6 @@ We can summarise the queries as follows:
 | Unit ids and their dependencies | What do I need to build against these units? | Cabal, the compiler |
 | Package name | Which units provide this package, and what do they depend on? | `cabal-install`'s solver |
 | Module name | Which units expose this module? | the compiler |
-| All units | What is installed? | `hc-pkg list` |
-
-Only the last query concerns every installed unit. The only write operation is
-registering a library into the package database.
 
 ## Status quo
 
