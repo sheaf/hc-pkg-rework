@@ -7,22 +7,20 @@ the way for the build system to tell the compiler which libraries are available.
 What it describes is nowadays called a *unit* (as it is not a package in Cabal's
 sense), so in this document we will call these **unit descriptions** (UD).
 
-The specification gives the build system a single way to obtain unit
-descriptions: ask the compiler's `hc-pkg` program, which answers in textual
-format. That is adequate for *writing* to the package database (to register
-individual units), but it is insufficient for *reading*:
+The specification gives the build system a single mechanism for working with
+unit descriptions: the compiler's `hc-pkg` program, which registers units one at
+a time and answers queries in a textual format. This falls short in a few respects:
 
-  - there is no way to ask for only the units and fields that are needed,
-  - every query goes through text and via an external process.
+  - There is no way to ask for only the units and fields that are needed.
+  - Every query goes through text, and via an external process.
+  - There are no rules for how unit descriptions may change over time.
+  - There is no means of recording that a unit has been built in an additional
+    way (e.g. profiling) since it was first registered.
 
-Independently of this, the specification has no rules for how unit descriptions
-may change over time, so past changes have silently broken older readers.
-
-We propose extending the specification with:
-
-  - rules for how unit descriptions evolve,
-  - a common format for package databases with native support for selective
-    queries.
+We propose extending the specification with a common format for package
+databases that natively supports selective queries and records the ways each
+unit has been built in, together with rules for how unit descriptions may
+evolve.
 
 All tools that work with `hc-pkg` today keep working.
 
