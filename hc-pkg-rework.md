@@ -137,7 +137,7 @@ today is not very efficient at answering repeated queries of this nature. In
 practice, Cabal asks for the unit descriptions of all units in the package
 database at once using `ghc-pkg dump`, and then goes from there.
 
-`cabal-install` does the same, reading all unit description at once to build up
+`cabal-install` does the same, reading all unit descriptions at once to build up
 its own in-memory representation which it then indexes itself. To check what is
 already installed, it does not consult the package database at all: it lists the
 contents of the directory it installs units into.
@@ -212,7 +212,7 @@ the already-built vanilla libraries. This is not possible today, for two reasons
 
   - A unit description has a single `abi` field, yet the ABI of a unit can
     differ from one way to another (e.g. profiling with automatically added
-    cost centres changes it). Cabal arbitrarily choose the value of the `abi`
+    cost centres changes it). Cabal arbitrarily chooses the value of the `abi`
     field from one of the ways that were built.
 
 ## Benchmarks: reading from a package database
@@ -379,7 +379,7 @@ From the above analysis we derive the following requirements.
 
   - Reproducibility: a given set of UDs should always result in the same bytes,
     whichever tool wrote them, even when the tool does not know all of their
-    fields. Moreoever, where a package database is stored on disk should not
+    fields. Moreover, where a package database is stored on disk should not
     affect its contents.
 
   - A build tool can read the package databases of every Haskell compiler in the
