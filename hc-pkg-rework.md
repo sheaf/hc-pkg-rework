@@ -347,7 +347,36 @@ blunders on.
 
 From the above analysis we derive the following requirements.
 
-### Compatibility requirements
+### Queries
+
+  - All the queries in the table of [§ Planning and executing a build](#planning-and-executing-a-build)
+    can be answered with a cost proportional only to the units and fields
+    concerned, not to the overall size of the package database.
+
+  - The compiler and other tools are at liberty to add their own derived data
+    (of any shape) to the package database in order to speed up their own
+    access patterns, without requiring any coordination with any other tooling,
+    and without breaking existing readers or writers.
+
+  - The database should support a mechanism to let build tools know that it has
+    changed since they last read it.
+
+  - Build tools can read the package databases of every Haskell compiler in the
+    same way, with a single library; it needs no code specific to each compiler.
+
+### Writes
+
+  - Nothing in a package database is ever modified in place. In particular,
+    recording that an additional way of a unit has been built must leave
+    everything already in the package database untouched, including when
+    several builds do so at the same time.
+
+  - Reproducibility: a given set of records should always result in the same
+    bytes, whichever tool wrote them, even when the tool does not know all of
+    their fields. Moreover, where a package database is stored on disk should
+    not affect its contents.
+
+### Compatibility across unit description changes
 
   - A reader can tell when a unit description relies on something it does not
     understand, so that it knows not to proceed. No risk of silently
@@ -360,62 +389,17 @@ From the above analysis we derive the following requirements.
   - Internal details about how any particular tool represents unit descriptions
     must not require changes to the format.
 
-### Compiler requirements
-
-  - The compiler can store private information into the database in whichever
-    format it likes, so that it can implement any optimisations it wants for
-    its own access patterns.
-
-### Build tool requirements
-
-  - Can query a few fields from every unit in the package database.
-
-  - An efficient mechanism for letting build tools know that a package database
-    has changed since they last read it.
-
-  - Non-Haskell users (Bazel, nix, Buck2) should be able to adapt to the new
-    format without particular difficulties. (They should not *need* to adapt;
-    it's opt-in for performance reasons.)
-
-  - Reproducibility: a given set of UDs should always result in the same bytes,
-    whichever tool wrote them, even when the tool does not know all of their
-    fields. Moreover, where a package database is stored on disk should not
-    affect its contents.
-
-  - A build tool can read the package databases of every Haskell compiler in the
-    same way, with a single library; it needs no code specific to each compiler.
-
-### Cabal requirements
-
-  - The library must have only `boot` package dependencies and build with
-    every GHC version that Cabal supports.
-
-### General requirements
-
-  - Selective access. Tools must be able to obtain the unit descriptions of
-    the dependencies of a set of units, without paying for a large package
-    database containing numerous irrelevant unit descriptions. Likewise, a
-    query should not pay for the fields it does not read.
+### Adoption
 
   - Existing released tools must keep working. This includes GHC (and other
     Haskell compilers), Cabal, `cabal-install`, other build tools (Bazel, nix,
     Buck2).
 
-  - Nothing in a package database is ever modified in place. In particular,
-    recording that an additional way of a unit has been built must leave
-    everything already in the package database untouched, including when
-    several builds do so at the same time.
-  
-  - Any tool can add derived data (of any shape) to a database after the fact,
-    without breaking existing readers or writers. For example:
-  
-      - GHC asks "which units provide module `M`" (e.g. for error messages like
-        "module M is in the hidden package p"), which wants an index from
-        module to unit.
-      - `cabal-install` reads a few fields from every unit, which wants those
-        fields stored as database columns.
-  
-    A mechanism should exist to ensure one doesn't use stale derived data.
+  - Non-Haskell users (Bazel, nix, Buck2) should be able to adapt to the new
+    format without particular difficulties, if they choose to do so.
+
+  - The library must have only `boot` package dependencies and build with
+    every GHC version that Cabal supports.
 
 ## Proposal
 
