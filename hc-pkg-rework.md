@@ -60,13 +60,30 @@ significant ways:
      In practice, this gap was filled by `ghc-pkg dump` (which Cabal has relied
      on since 2008), but it's a crude solution.
 
-## Status quo
+## Planning and executing a build
 
-Suppose we want to build package `q` which depends on `p`. Assume we've already
-committed to an exact version of `p` and installed it. To install `q`, we proceed
-as follows:
+Suppose we invoke `cabal-install` to build a library `q` which depends on
+another library `p`. Today, that works as follows:
 
-  1. Configure `q`.
+  1. Planning.
+
+     `cabal-install`'s solver picks the exact version and flag assignment for
+     each package that `q` transitively depends on.
+
+     For each of these packages, the solver must know which units are already
+     installed and what they depend on. For example, the only `ghc` library that
+     can be used is the one bundled with the `ghc` executable, and using it
+     means also using the exact `bytestring` and `containers` it was built
+     against.
+
+  2. Check what is already installed.
+
+     The plan assigns a unit id to every unit that the build involves.
+     `cabal-install` asks whether a unit with that id is already installed, in
+     which case there is nothing left to do for it. Let us assume that this is
+     the case for `p`, but not for `q`.
+
+  3. Configure `q`.
 
      Cabal is given `p`'s name and exact unit id, and must figure out `p`'s
      version. Once it knows that, it does not need to consult the package
@@ -76,7 +93,7 @@ as follows:
      example, `p`'s exposed modules list is needed for module re-exports, mixins
      and Backpack.
 
-  2. Build `q`.
+  4. Build `q`.
 
      Cabal only needs to know a few things about `p` at this stage, such as its
      include and library paths (e.g. to run preprocessors or `RPATH`
@@ -87,22 +104,52 @@ as follows:
      involved. In turn, the compiler needs to know which modules `p` provides,
      where to find its interface files, etc.
 
-  3. Register `q` into a specific package database.
+     If `q` imports a module that none of these units provide, the compiler
+     also asks which other installed units expose that module, so that its
+     error message can name the package missing from `q`'s dependencies.
 
-     Cabal renders `q`'s unit description to text and hands it to `hc-pkg`
-     (either piping it to `hc-pkg register`, or writing a `q-abc.conf` file
-     directly and then calling `ghc-pkg recache`.)
+  5. Register `q` into a specific package database.
 
-Cabal needs to know only a few things about `p` (and its transitive dependencies).
-Theoretically, Cabal could query `hc-pkg` one unit at a time, but that means
-one process invocation per unit; moreover `ghc-pkg` today is not very efficient
-at answering repeated queries of this nature. In practice, Cabal asks for the
-unit descriptions of all units in the package database at once (e.g. using
-`ghc-pkg dump`) and then goes from there.
+     Cabal writes down `q`'s unit description, for the benefit of whichever
+     tool goes through these steps for a package that depends on `q`.
+
+We can summarise the queries as follows:
+
+| Units selected by | Question | Asked by |
+|---|---|---|
+| Unit id | Is this unit installed? What is its version? | `cabal-install`, Cabal |
+| Unit ids and their dependencies | What do I need to build against these units? | Cabal, the compiler |
+| Package name | Which units provide this package, and what do they depend on? | `cabal-install`'s solver |
+| Module name | Which units expose this module? | the compiler |
+| All units | What is installed? | `hc-pkg list` |
+
+Only the last query concerns every installed unit. The only write operation is
+registering a library into the package database.
+
+## Status quo
+
+Today, nearly all of these queries are answered by reading every unit.
+
+In the example above, Cabal needs to know only a few things about `p` (and its
+transitive dependencies). Theoretically, Cabal could query `hc-pkg` one unit at
+a time, but that means one process invocation per unit; moreover `ghc-pkg`
+today is not very efficient at answering repeated queries of this nature. In
+practice, Cabal asks for the unit descriptions of all units in the package
+database at once using `ghc-pkg dump`, and then goes from there.
+
+`cabal-install` does the same, reading all unit description at once to build up
+its own in-memory representation which it then indexes itself. To check what is
+already installed, it does not consult the package database at all: it lists the
+contents of the directory it installs units into.
+
+Registering `q` goes through `hc-pkg` as well: Cabal renders `q`'s unit
+description to text and hands it over (either piping it to `hc-pkg register`,
+or writing a `q-abc.conf` file directly and then calling `ghc-pkg recache`).
 
 The compiler is in a different position: it never goes through `hc-pkg`, and
-is free to read its own package database in whichever way it likes. How GHC
-does so explains why Cabal cannot do the same.
+is free to read its own package database in whichever way it likes. GHC also
+reads every unit at start-up, whichever units it was asked to use, and works
+out from them which unit exposes which module.
 
 ### GHC's package database format
 
