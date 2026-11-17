@@ -365,7 +365,8 @@ From the above analysis we derive the following requirements.
 
   - Selective access. Tools must be able to obtain the unit descriptions of
     the dependencies of a set of units, without paying for a large package
-    database containing numerous irrelevant unit descriptions.
+    database containing numerous irrelevant unit descriptions. Likewise, a
+    query should not pay for the fields it does not read.
 
   - Existing released tools must keep working. This includes GHC (and other
     Haskell compilers), Cabal, `cabal-install`, other build tools (Bazel, nix,
