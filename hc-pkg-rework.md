@@ -413,8 +413,8 @@ The proposal consists of three components:
 #### Unit descriptions
 
 Each unit description is specified by field/value pairs, in which fields are
-identified by name. Fields are sorted textually (that is, sorted according to
-`Ord Text`).  
+identified by name. Fields are sorted textually (the specific ordering is
+defined in [§ A binary IPC format](#a-binary-ipc-format)).  
 All fields except the unit id (the field named `id`) are optional, in the sense
 that writers may leave any of them out, and the registry never makes any other
 field a required field.  
@@ -516,10 +516,33 @@ wipe any pre-existing ways.
 
 ### A binary IPC format
 
-Unit descriptions and way descriptions are specified in the following binary
-format:
+Unit descriptions and way descriptions are encoded in a restricted subset
+of [**deterministically encoded CBOR**](https://www.rfc-editor.org/info/rfc8949/#section-4.2):
 
-TODO
+  - A unit description is a map from field name to field values.
+
+  - Each field is given by text.
+
+  - Fields are ordered by the bytewise lexicographic order of the encoding of
+    their field names (shorter names come first).
+
+  - All fields are optional, with the exception of `id`, which is required.
+    Absent fields are left out of the map, never encoded as `null`.
+
+  - Must-understand fields are specified like [the `crit` parameter of COSE](https://www.rfc-editor.org/info/rfc9052/): an array of field names (in field order and
+    without duplicates), as the value associated to the integer key `0`.
+
+  - Each type in the registry has a fixed encoding: integers, text as a text
+    string, booleans as `true`/`false`, lists as arrays, and records as maps
+    from member names to values.
+
+    In particular, Backpack instantiations are encoded directly, recursively;
+    not flattened to raw text: a definite unit is a text
+    string, and an instantiated unit such as `p[A=q[B=r:C]:D]` is a map with
+    fields `instance-of` and `instantiations`.
+
+A way description is encoded in the same way, with two required fields:
+`id` (the unit id of its unit) and `way`.
 
 ## Impact
 
