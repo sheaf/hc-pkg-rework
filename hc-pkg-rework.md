@@ -2,10 +2,10 @@
 
 ## Summary
 
-The Cabal specification defines the *installed package description* (or IPD) as
-the way for the build system to tell the compiler which libraries are available.
+The Cabal specification defines the *installed package description* as the way
+for the build system to tell the compiler which libraries are available.
 What it describes is nowadays called a *unit* (as it is not a package in Cabal's
-sense), so in this document we will call these **unit descriptions** (UD).
+sense), so in this document we will call these **unit descriptions**.
 
 The specification gives the build system a single mechanism for working with
 unit descriptions: the compiler's `hc-pkg` program, which registers units one at
@@ -212,9 +212,10 @@ the already-built vanilla libraries. This is not possible today, for two reasons
 
 ## Benchmarks: package database reads & writes
 
-We measured how much work is spent reading off information from a package
-database with an increasing amount of additional (irrelevant) units, with the
-exact kind of queries GHC and Cabal perform, in the context of real workloads:
+We measured how much work (time/allocation) is spent reading off information
+from a package database with an increasing amount of additional (irrelevant)
+units, with the exact kind of queries GHC and Cabal perform, in the context of
+real workloads:
 
 | Additional units | none | 1,000 | 2,000 | 4,000 | 8,000 | 16,000 |
 |---|---|---|---|---|---|---|
@@ -531,10 +532,10 @@ files, using `@file` syntax (as GHC does).
 
 `register --binary` takes unit descriptions and way descriptions together (see
 [§ Messages](#messages)), and registers them atomically: either all of them are
-registered, or none are. It stores fields it does not know as-is, including
-must-understand markers and private fields.  
+registered, or none are. It stores fields it does not know as-is (including
+private fields), and records which fields the message declares must-understand.  
 Way descriptions are always registered in the same package database as the unit
-they accompany.  
+they are for.  
 `register --binary` is mandated to take time proportional to the records being
 registered, not to the size of the overall databases.
 
@@ -657,7 +658,7 @@ measured as follows:
 | (1) Solver query keyed by package name | 2.13 ms | 2.12 ms | 2.13 ms | 2.18 ms | 2.37 ms |
 | (2) Are these 28 plan units installed? | 2.03 ms | 2.02 ms | 2.11 ms | 2.03 ms | 2.34 ms |
 | (3) Cabal configure query | 2.36 ms | 2.44 ms | 2.95 ms | 2.42 ms | 2.73 ms |
-| (4) GHC start-up: read only closure from pkg db | 136 μs | 142 μs | 149 μs | 156 μs | 184 μs |
+| (4) GHC start-up change: read only closure from pkg db | 136 μs | 142 μs | 149 μs | 156 μs | 184 μs |
 | (5) Register a unit | 2.98 ms | 10.7 ms | 22.1 ms | 42.7 ms | 81.1 ms |
 
 The first 3 rows include the overhead of invoking `ghc-pkg` (about 1.5ms on this
