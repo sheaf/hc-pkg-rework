@@ -436,9 +436,7 @@ field:
 
   - its meaning, which must stand alone (for instance, a field may refer to
     other units by unit id, but not index into other fields);
-  - its type, built from a fixed set of primitive types (integers, text,
-    booleans, lists, records), whose respective binary encodings are specified
-    in [§ A binary IPC format](#a-binary-ipc-format);
+  - its type (which determines its encoding: see [§ Records](#records));
   - what it means to leave it out (e.g. "no dependencies" for `depends`);
   - whether it is **must-understand**, i.e. whether a reader that ignores it
     risks misinterpreting the rest of the unit description.
@@ -553,9 +551,8 @@ Regardless of whether the binary format is used:
 
 ### A binary IPC format
 
-Messages are encoded in a restricted subset of
-[**deterministically encoded CBOR**](https://www.rfc-editor.org/info/rfc8949/#section-4.2),
-which we specify below using [CDDL](https://www.rfc-editor.org/rfc/rfc8610).
+Messages are encoded in [**deterministically encoded CBOR**](https://www.rfc-editor.org/info/rfc8949/#section-4.2),
+with the following encoding written in [CDDL](https://www.rfc-editor.org/rfc/rfc8610).
 
 #### Records
 
@@ -578,17 +575,21 @@ unit-id    = text
   - Fields are ordered by the bytewise lexicographic order of the encoding of
     their field names (shorter names come first).
 
-  - Absent fields are left out of the map, never encoded as `null`.
+  - Field values are CBOR data items. As CBOR is self-describing, any reader
+    (including `hc-pkg`) can skip, store and pass on fields it does not know
+    without knowing their types, and can check that they are deterministically
+    encoded. The registry is therefore not limited to a fixed set of types: a
+    new field may bring a new type, as long as it has a single, deterministic
+    encoding. The registry follows these conventions:
 
-  - Values are encoded according to the type of their field
-    (see [§ Unit descriptions](#unit-descriptions)):
-      - integers as CBOR integers,
-      - text as text strings,
-      - booleans as CBOR `true`/`false` values,
-      - lists as arrays,
-      - records as maps from member names (as text) to values.
+    | Type | Encoding |
+    |------|----------|
+    | integer, text, byte string, boolean | the corresponding CBOR type |
+    | list | array |
+    | record | map from member name to value |
+    | sum type | singleton map from tag to value |
 
-    Other types are expressed in terms of these.
+    Absent fields and record members are left out, never encoded as `null`.
 
 #### Messages
 
