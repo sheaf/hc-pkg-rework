@@ -616,11 +616,13 @@ containing a single stamp (as text).
     reported by `hc-pkg --info`), Cabal keeps reading package databases as it
     does today.
 
-  - `cabal-install` reads the few fields its solver needs of every unit with
-    `hc-pkg field --binary`. As way descriptions record which ways each unit has
-    been built in, it can also stop making unit ids depend on the ways requested,
-    so that asking for profiling only builds the profiling way of each unit (see
-    [§ Ways](#ways)).
+  - `cabal-install` asks `hc-pkg field --binary --deps` for fields of the units
+    of the packages its solver may need (e.g. those reachable from its targets
+    in the source package index), instead of reading every unit.
+
+    As way descriptions record which ways each unit has been built in, it can
+    also stop making unit ids depend on the ways requested, so that asking for
+    profiling only builds the profiling way of each unit (see [§ Ways](#ways)).
 
   - Other Haskell compilers implement the extended interface in their `hc-pkg`;
     how they store their package databases remains up to them.
