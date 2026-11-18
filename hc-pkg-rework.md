@@ -239,7 +239,8 @@ improving its performance.)
 
 The absolute figures don't matter much (they depend on the machine); what's
 important here are the asymptotics and the relative cost of reading from package
-databases.
+databases. Package databases with thousands of units do arise in practice, e.g.
+long-lived `cabal-install` stores.
 
 `ghc -c` slows down as the package database grows, but reading the database
 accounts for at most 10% of that runtime. The rest is GHC building its [`UnitState`](https://gitlab.haskell.org/ghc/ghc/-/blob/19ff36f2aede0ca2e554016ff22c71e73aa9803b/compiler/GHC/Unit/State.hs#L355)
