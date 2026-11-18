@@ -591,6 +591,9 @@ unit-id    = text
 
     Absent fields and record members are left out, never encoded as `null`.
 
+    See [§ Appendix: Backpack](#appendix-backpack) for an example with nested
+    records, lists, sum types and optional members.
+
 #### Messages
 
 `hc-pkg register --binary` expects CBOR in the following format:
@@ -743,3 +746,91 @@ with many small units (and on Windows where process invocations are expensive).
 In this mode, `hc-pkg` could also notify its caller whenever one of the package
 databases it was given changes, sending the new stamp. This serves long-running
 tools (e.g. IDEs), which would otherwise have to poll `hc-pkg stamp`.
+
+## Appendix: Backpack
+
+With Backpack, units become recursive: an instantiated unit fills each of its
+module holes with a module of another unit, which may itself be instantiated.
+
+For example, consider an indefinite unit `p` with three module holes, `A` `B`
+and `C`. A possible instantiation might look like
+`p[A=text-2.1:Data.Text,B=<B>,C=q[D=<D>]:M]`:
+
+  - `A` is filled with `Data.Text` from the `text-2.1` unit,
+  - `B` is left unfilled,
+  - `C` is filled with the module `M` of the instantiation `q[D=<D>]`.
+
+A unit is either definite (like `text-2.1`) or an instantiated unit
+(like `q[D=<D>]`):
+
+```cddl
+; a sum type
+unit = { "definite"     => unit-id }
+     / { "instantiated" => instantiated-unit }
+```
+
+An instantiated unit consists of an indefinite unit (that is, a unit that
+contains module holes) together with a list of how its module holes are filled:
+
+```cddl
+instantiated-unit = {
+  "instance-of"    => unit-id,
+  "instantiations" => [* instantiation],
+}
+
+instantiation = {
+  "hole"   => module-name,
+  "module" => module,
+}
+
+module-name = text
+```
+
+Module holes left unfilled are represented as modules without a unit:
+
+```cddl
+module = {
+  "name"   => module-name,
+  ? "unit" => unit,        ; a module without a unit stands for a module hole
+}
+```
+
+so that `D=<D>` is represented as `{ "hole": "D", "module": { "name": "D" } }`.
+
+Putting it all together, the unit `p[A=text-2.1:Data.Text,B=<B>,C=q[D=<D>]:M]`
+is encoded as (in
+[CBOR diagnostic notation](https://www.rfc-editor.org/rfc/rfc8949#section-8)):
+
+```cbor
+{ "instantiated":
+  { "instance-of": "p"
+  , "instantiations":
+    [ { "hole": "A"
+      , "module": { "name": "Data.Text"
+                  , "unit": { "definite": "text-2.1" } } }
+    , { "hole": "B"
+      , "module": { "name": "B" } }
+    , { "hole": "C"
+      , "module":
+        { "name": "M"
+        , "unit":
+          { "instantiated":
+            { "instance-of": "q"
+            , "instantiations":
+                [ { "hole": "D"
+                  , "module": { "name": "D" } }
+                ] } } } }
+    ] } }
+```
+
+These types appear in two fields of the registry:
+
+```cddl
+instantiated-with = [* instantiation]
+exposed-modules   = [* exposed-module]
+
+exposed-module = {
+  "name"       => module-name,
+  ? "reexport" => module,       ; is this a re-export of another module?
+}
+```
