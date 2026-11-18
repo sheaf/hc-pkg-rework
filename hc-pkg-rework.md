@@ -472,13 +472,13 @@ any with the same unit id in earlier ones (including all of its way descriptions
 ### The `hc-pkg` interface
 
 The `describe`, `field` and `register` commands gain a new `--binary` flag,
-which tells them to use the IPC format specified in [§ A binary IPC format](#a-binary-ipc-format).
+which tells them to use the binary format specified in
+[§ A binary IPC format](#a-binary-ipc-format). Without `--binary`, these
+commands keep their current syntax.
 
-When a command fails, `hc-pkg` exits with a non-zero status and reports the
-error on standard error, as it does today. A requested unit id that is not
-found is not a failure (see [§ Queries](#queries)).
-
-`hc-pkg --info` reports whether it supports the binary format.
+`hc-pkg --info` reports the features it supports, as a list of key/value pairs
+in the same format as `ghc --info`. Support for the binary format is indicated
+by `("Supports binary format","YES")`.
 
 `hc-pkg stamp` reports, for each package database in the stack (specified with
 `--global`, `--user` and `--package-db`, as for the query commands), a stamp,
@@ -486,39 +486,54 @@ which is an opaque value that changes whenever any unit description or way
 description in that database changes. Each stamp is a pure function of the
 contents of its package database.
 
+When a command fails, `hc-pkg` exits with a non-zero status and reports the
+error on standard error, as it does today. A requested unit id that is not
+found is not a failure (see [§ Queries](#queries)).
+
 #### Queries
 
-The `describe` and `field` commands gain a `--deps` flag for transitive closures.
+The following extensions to `describe` and `field` are available only with
+`--binary`; without it, both commands behave as they do today.
+
+Both commands gain a `--deps` flag, which extends the selected units with their
+transitive dependencies (following `depends`, across the whole stack of package
+databases).  
 They both report "must understand" fields and pass on fields that they don't know;
-the caller decides what to do with all that information.
+the caller decides what to do with that information.
 They both report way-specific information as a sub-record inside a virtual
 `ways` field assembled from all way descriptions available for a particular unit.
 
 Queries using `field` and `describe` are mandated to take time proportional to
 the size of the answer, not the size of the overall databases.
 
-The `field` command can take several packages/units (with `--unit-id`).  
+The `field` command can take several packages or units (with `--unit-id`),
+separated by commas as its fields are, e.g.
+`hc-pkg field --unit-id uid1,uid2 fld1,fld2`.  
 When certain unit ids are missing, `field` reports those without aborting the
 entire query. (This supports asking "which of these are installed?" in a single
-query.)  
+query.)
+
+For queries involving a large number of unit ids, `hc-pkg` accepts response
+files, using `@file` syntax (as GHC does).
 
 #### Registration
 
-The `register` command stores fields it does not know as they are given to it,
-including must-understand markers and private fields.
-
-The `register --binary` command takes a list of records, each of which may be
-a unit description or a way description (as specified by the binary format);
-way descriptions are always registered in the same package database as the
-unit they accompany.
+`register --binary` takes unit descriptions and way descriptions together (see
+[§ Messages](#messages)), and registers them atomically: either all of them are
+registered, or none are. It stores fields it does not know as-is, including
+must-understand markers and private fields.  
+Way descriptions are always registered in the same package database as the unit
+they accompany.
 
 Concurrent registration continues to work without special care by callers;
 registering a way that is already registered is an error if the new record is
 not identical to the previously inserted one.
 
-Calling `unregister` on a unit also removes all of its way descriptions.
-`expose`, `hide`, `trust` preserve way descriptions; `register`/`update`
-wipe any pre-existing ways.
+Regardless of whether the binary format is used:
+  - `unregister` on a unit also removes all of its way descriptions;
+  - `expose`, `hide` and `trust` preserve the way descriptions of a unit;
+  - registering a unit with `register` or `update` removes any pre-existing way
+    descriptions of that unit.
 
 ### A binary IPC format
 
@@ -540,14 +555,22 @@ of [**deterministically encoded CBOR**](https://www.rfc-editor.org/info/rfc8949/
   - Must-understand fields are specified like [the `crit` parameter of COSE](https://www.rfc-editor.org/info/rfc9052/): an array of field names (in field order and
     without duplicates), as the value associated to the integer key `0`.
 
-  - Each type in the registry has a fixed encoding: integers, text as a text
-    string, booleans as `true`/`false`, lists as arrays, and records as maps
-    from member names to values.
+  - The registry uses the following subset of CBOR types:
+      - integers as CBOR integers,
+      - text as text strings,
+      - booleans as CBOR `true`/`false` values,
+      - lists as arrays,
+      - records as maps from member names to values.
 
-    In particular, Backpack instantiations are encoded directly, recursively;
-    not flattened to raw text: a definite unit is a text
-    string, and an instantiated unit such as `p[A=q[B=r:C]:D]` is a map with
-    fields `instance-of` and `instantiations`.
+    This set of types is fixed once and for all: the registry specifies how a
+    field of any other type is encoded using them (e.g. a floating-point number
+    as a decimal text string).
+
+  - Each field in the registry has a fixed type (and thus a fixed encoding).
+
+    For example, Backpack instantiations are encoded directly, recursively; a
+    definite unit is a text string, and an instantiated unit such as
+    `p[A=q[B=r:C]:D]` is a map with fields `instance-of` and `instantiations`.
 
 A way description is encoded in the same way, with two required fields:
 `id` (the unit id of its unit) and `way`.
@@ -567,18 +590,16 @@ CBOR map, with the following fields:
       - if selected, `ways`: a map from each way to its way description,
         leaving out the `id` and `way` fields of each way description.
   - `missing`: a list of the requested unit ids/packages that are not in the
-    package database, sorted in the same way.
+    package database stack, sorted in the same way.
 
 `hc-pkg stamp` returns one line per input database, in input order, each
 containing a single stamp (as text).
 
-`hc-pkg` supports response files for queries involving a large number of unit
-ids, using `@file` syntax.
-
 ## Impact
 
   - `ghc-pkg` implements the extended interface (`--binary`, `--deps`, several
-    units in `field`, `stamp`, `--info`), and records way descriptions.
+    units in `field`, response files, `stamp`, `--info`), and records way
+    descriptions.
 
     To answer `field` queries at a cost proportional to the answer, it needs to
     change how it stores package databases, for example by replacing its own
@@ -596,9 +617,9 @@ ids, using `@file` syntax.
     does today.
 
   - `cabal-install` reads the few fields its solver needs of every unit with
-    `hc-pkg field`. As way descriptions record which ways each unit has been
-    built in, it can also stop making unit ids depend on the ways requested, so
-    that asking for profiling only builds the profiling way of each unit (see
+    `hc-pkg field --binary`. As way descriptions record which ways each unit has
+    been built in, it can also stop making unit ids depend on the ways requested,
+    so that asking for profiling only builds the profiling way of each unit (see
     [§ Ways](#ways)).
 
   - Other Haskell compilers implement the extended interface in their `hc-pkg`;
