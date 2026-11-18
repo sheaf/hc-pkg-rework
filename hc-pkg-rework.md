@@ -1,4 +1,4 @@
-# A common format for unit descriptions
+# A stable binary interface to package databases
 
 ## Summary
 
