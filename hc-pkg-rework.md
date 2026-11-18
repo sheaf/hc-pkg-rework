@@ -452,65 +452,77 @@ A way description consists of:
     equality (e.g. `"p"` for profiling, `"p_dyn"` for profiling dynamic, an
     empty string for the vanilla way),
   - field/value pairs, with fields defined by the registry under the same
-    rules as the fields of unit descriptions. The registry initially defines a
-    single such field, `abi`: the ABI hash of the unit in that way.
+    rules as the fields of unit descriptions. The registry initially defines
+    two such fields: `abi` (the ABI hash of the unit in that way) and
+    `abi-depends` (the ABI hash of each dependency, built in the same way).
 
-The `abi` field of unit descriptions is superseded by the `abi` field of way
-descriptions. It remains in the registry for the benefit of existing readers.
+The `abi` and `abi-depends` fields of unit descriptions are superseded by the
+corresponding fields of way descriptions. They remain in the registry for the
+benefit of existing readers; writers continue to fill them in as today for the
+benefit of such readers.
 
 #### Package databases
 
-A package database consists of the following:
+A package database holds at most one unit description per unit id, and at most
+one way description per unit id and way.
 
-  - a set of unit descriptions, at most one per unit id,
-  - a set of way descriptions, at most one per unit id and way,
-  - for each of these two sets, a stamp that changes whenever the set changes
-    in any way, expressible as a pure function of the records in the set (e.g.
-    a hash),
-  - derived data such as indices for faster search operations, which records
-    the stamps of the sets it was computed from, and is only usable when they
-    match the current stamps.
+All queries work on **stacks** of package databases: a stack is an ordered list
+of package databases, in which a unit description in a later database shadows
+any with the same unit id in earlier ones (including all of its way descriptions).
 
-Records are immutable. A package database supports two write operations:
-adding a record and removing a record.
+### The `hc-pkg` interface
 
-#### Extensions to the query language
+The `describe`, `field` and `register` commands gain a new `--binary` flag,
+which tells them to use the IPC format specified in [§ Binary IPC format](#a-binary-ipc-format).
 
-The query language is extended with selective queries, over both rows and
-columns:
+`hc-pkg --info` reports whether it supports the binary format.
 
-  - Rows: given a set of keys, read a chosen set of fields of the record with
-    each key. (The key of a unit description is its unit id; the key of a way
-    description is its unit id together with its way.)
+`hc-pkg stamp` reports, for each package database in the stack (specified with
+`--global`, `--user` and `--package-db`, as for the query commands), a stamp,
+which is an opaque value that changes whenever any unit description or way
+description in that database changes. Each stamp is a pure function of the
+contents of its package database.
 
-  - Columns: read a chosen set of fields of every unit description (or of
-    every way description).
+#### Queries
 
-The queries must also support the following:
+The `describe` and `field` commands gain a `--deps` flag for transitive closures.
+They both report "must understand" fields and pass on fields that they don't know;
+the caller decides what to do with all that information.
+They both report way-specific information as a sub-record inside a virtual
+`ways` field assembled from all way descriptions available for a particular unit.
 
-  - Dependency closure (e.g. "read the fields of the transitive dependencies of
-    these unit ids").
+Queries using `field` and `describe` are mandated to take time proportional to
+the size of the answer, not the size of the overall databases.
 
-  - A stack of package databases, in which a unit description in a later
-    database shadows any with the same unit id in earlier ones.
+The `field` command can take several packages/units (with `--unit-id`).  
+When certain unit ids are missing, `field` reports those without aborting the
+entire query. (This supports asking "which of these are installed?" in a single
+query.)  
 
-  - Reading the package database stamps.
+#### Registration
 
-### A common binary format for package databases
+The `register` command stores fields it does not know as they are given to it,
+including must-understand markers and private fields.
 
-We introduce a stable binary format for individual records and for package
-databases (consisting of unit descriptions and way descriptions, together with
-their stamps and additional derived data).  
-This format comes with a Haskell library, which implements the query language
-on top of the format.
+The `register --binary` command takes a list of records, each of which may be
+a unit description or a way description (as specified by the binary format);
+way descriptions are always registered in the same package database as the
+unit they accompany.
 
-A Haskell compiler that implements the specification must ensure `hc-pkg`
-can answer the queries described above, returning data in this format.  
-A compiler may also store its package databases in this format on disk, at a
-location it documents. This allows build tools to look there and query them
-in-process, using the library, instead of querying `hc-pkg`.
+Concurrent registration continues to work without special care by callers;
+registering a way that is already registed is an error if the new record is
+not identical to the previously inserted one.
 
-TODO: actually specify the format. See "Open questions" below.
+Calling `unregister` on a unit also removes all of its way descriptions.
+`expose`, `hide`, `trust` preserve way descriptions; `register`/`update`
+wipe any pre-existing ways.
+
+### A binary IPC format
+
+Unit descriptions and way descriptions are specified in the following binary
+format:
+
+TODO
 
 ## Impact
 
@@ -543,9 +555,12 @@ Instead of continuing to require that Cabal go through `hc-pkg`, we could insist
 it have first-class access to the package database, just like the compiler does.
 That is, we would require a Haskell library interface for package database queries.
 
-The main advantage is that this would avoid the cost of out-of-process calls,
-which would mainly benefit build plans with many small units (and Windows, where
-process invocations tend to be more expensive).
+This presents several substantial advantages:
+
+  - It would be faster than out-of-process calls to `hc-pkg`.
+  - A common library serves all compilers and Cabal alike, sharing the
+    implementation across the ecosystem instead of confining it to individual
+    compiler implementations.
 
 The major downside is that, instead of only requiring committing to an IPC format,
 it requires the entire ecosystem to commit to an on-disk representation for
@@ -569,6 +584,17 @@ written in that format. Alternatives considered for such an on-disk format:
   - **SQLite**. A database format, not an IPC format. Works well for concurrent
     writers, but lacks reproducibility (the bytes depend on the order in which
     rows were inserted).
+
+## Extensions
+
+`hc-pkg` could function as a persistent worker, through which tools communicate
+via a pair of handles passed to it at startup, using the same binary format.
+This amortises the process invocation cost, which matters most for build plans
+with many small units (and on Windows where process invocations are expensive).
+
+In this mode, `hc-pkg` could also notify its caller whenever one of the package
+databases it was given changes, sending the new stamp. This serves long-running
+tools (e.g. IDEs), which would otherwise have to poll `hc-pkg stamp`.
 
 ## Open questions
 
