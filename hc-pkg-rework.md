@@ -637,6 +637,9 @@ containing a single stamp (as text).
 
 ## Impact
 
+  - A small library implements the binary format, used by both `ghc-pkg` and
+    `Cabal`.
+
   - `ghc-pkg` implements the extended interface (`--binary`, `--deps`, several
     units in `field`, `--ways`, response files, `stamp`, `--info`), and
     records way descriptions.
