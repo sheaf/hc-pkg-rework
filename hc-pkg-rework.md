@@ -342,7 +342,7 @@ blunders on.
 
 From the above analysis we derive the following requirements.
 
-### Queries
+### Reads
 
   - All the queries that build tools ask in the table of
     [§ Planning and executing a build](#planning-and-executing-a-build)
@@ -430,7 +430,9 @@ The registry also defines what it means for each field to be absent
 Versioning works by introducing new fields instead of changing existing
 fields.  
 Private fields are another matter and can be added unilaterally; they are kept
-under the `x-` namespace and must be preserved by all tooling.
+under the `x-` namespace and must be preserved by all tooling.  
+The registry reserves the field name `ways`, which `hc-pkg` uses to report the
+way descriptions of a unit (see [§ Queries](#queries)).
 
 Paths in unit descriptions may be relative to the location of the package
 database, using `${pkgroot}`. The package root is not a field: it is determined
@@ -470,7 +472,11 @@ any with the same unit id in earlier ones (including all of its way descriptions
 ### The `hc-pkg` interface
 
 The `describe`, `field` and `register` commands gain a new `--binary` flag,
-which tells them to use the IPC format specified in [§ Binary IPC format](#a-binary-ipc-format).
+which tells them to use the IPC format specified in [§ A binary IPC format](#a-binary-ipc-format).
+
+When a command fails, `hc-pkg` exits with a non-zero status and reports the
+error on standard error, as it does today. A requested unit id that is not
+found is not a failure (see [§ Queries](#queries)).
 
 `hc-pkg --info` reports whether it supports the binary format.
 
@@ -516,6 +522,8 @@ wipe any pre-existing ways.
 
 ### A binary IPC format
 
+#### Records
+
 Unit descriptions and way descriptions are encoded in a restricted subset
 of [**deterministically encoded CBOR**](https://www.rfc-editor.org/info/rfc8949/#section-4.2):
 
@@ -543,6 +551,29 @@ of [**deterministically encoded CBOR**](https://www.rfc-editor.org/info/rfc8949/
 
 A way description is encoded in the same way, with two required fields:
 `id` (the unit id of its unit) and `way`.
+
+#### Messages
+
+`hc-pkg register --binary` expects as input a single CBOR map with keys `units`
+and `ways`, each an array of unit descriptions and way descriptions, respectively.
+
+`hc-pkg field --binary` (and likewise `describe`) returns its output in a single
+CBOR map, with the following fields:
+  - `units`: an array of records, sorted by unit id (in the same ordering as
+    above), each containing:
+      - `id`
+      - the selected fields that the unit has
+      - under key `0`, the names of all must-understand fields of the unit
+      - if selected, `ways`: a map from each way to its way description,
+        leaving out the `id` and `way` fields of each way description.
+  - `missing`: a list of the requested unit ids/packages that are not in the
+    package database, sorted in the same way.
+
+`hc-pkg stamp` returns one line per input database, in input order, each
+containing a single stamp (as text).
+
+`hc-pkg` supports response files for queries involving a large number of unit
+ids, using `@file` syntax.
 
 ## Impact
 
