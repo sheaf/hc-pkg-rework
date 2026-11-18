@@ -210,7 +210,7 @@ the already-built vanilla libraries. This is not possible today, for two reasons
     cost centres changes it). Cabal arbitrarily chooses the value of the `abi`
     field from one of the ways that were built.
 
-## Benchmarks: reading from a package database
+## Benchmarks: package database reads & writes
 
 We measured how much work is spent reading off information from a package
 database with an increasing amount of additional (irrelevant) units, with the
@@ -252,11 +252,22 @@ information from the package database: at 16,000 units, GHC spends 127 ms and
 and nearly all of it is for irrelevant units (that the package does not depend
 on).
 
-To address this, we suggest that Cabal be able to query `hc-pkg` for only the
-units and fields it cares about, doing so with a binary format. This requires
-Cabal and `hc-pkg` to agree on the meaning and runtime representation of fields
-in unit descriptions. For this agreement to last, it must account for how unit
-descriptions change in practice.
+Writes are less frequent than reads, but they suffer from the same problem:
+calling `ghc-pkg register` (as `Setup register` does) or writing a `.conf` file
+and running `ghc-pkg recache` (as `cabal-install` does) takes time proportional
+to the size of the package database, which is a cost builds pay each time a unit
+is registered:
+
+| Additional units | 1,000 | 2,000 | 4,000 | 8,000 | 16,000 |
+|---|---|---|---|---|---|
+| `./Setup register`: `ghc-pkg update` | 180 ms | 381 ms | 741 ms | 1.52 s | 2.76 s |
+| `cabal-install`: write `.conf` file, `ghc-pkg recache`| 646 ms | 1.27 s | 2.45 s | 5.16 s | 10.8 s |
+
+To address these issues, we suggest that Cabal be able to query `hc-pkg` for
+only the units and fields it cares about, doing so with a binary format. This
+requires Cabal and `hc-pkg` to agree on the meaning and runtime representation
+of fields in unit descriptions. For this agreement to last, it must account for
+how unit descriptions change in practice.
 
 ## History of changes to unit descriptions
 
@@ -362,6 +373,9 @@ From the above analysis we derive the following requirements.
   - Recording that an additional way of a unit has been built must leave
     everything already in the package database untouched, including when
     several builds do so at the same time.
+
+  - Registering units takes time proportional to the records being registered,
+    not to the overall size of the package database.
 
   - Reproducibility: the answer to a query (including stamps) depends only on
     the query and on the records in the package databases, whichever tool wrote
@@ -520,7 +534,9 @@ files, using `@file` syntax (as GHC does).
 registered, or none are. It stores fields it does not know as-is, including
 must-understand markers and private fields.  
 Way descriptions are always registered in the same package database as the unit
-they accompany.
+they accompany.  
+`register --binary` is mandated to take time proportional to the records being
+registered, not to the size of the overall databases.
 
 Concurrent registration continues to work without special care by callers;
 registering a way that is already registered is an error if the new record is
@@ -627,6 +643,35 @@ containing a single stamp (as text).
   - Other tools (Bazel, nix, Buck2) are not broken (they can continue to use
     the textual interface), but can adopt the binary format for its performance
     benefits.
+
+## Benchmarks of the proposed approach
+
+We benchmarked the proposal using the same approach as
+[§ Benchmarks: package database reads & writes](#benchmarks-package-database-reads--writes).
+Some of the queries required for the steps described in
+[§ Planning and executing a build](#planning-and-executing-a-build)
+measured as follows:
+
+| Additional units | 1,000 | 2,000 | 4,000 | 8,000 | 16,000 |
+|---|---|---|---|---|---|
+| (1) Solver query keyed by package name | 2.13 ms | 2.12 ms | 2.13 ms | 2.18 ms | 2.37 ms |
+| (2) Are these 28 plan units installed? | 2.03 ms | 2.02 ms | 2.11 ms | 2.03 ms | 2.34 ms |
+| (3) Cabal configure query | 2.36 ms | 2.44 ms | 2.95 ms | 2.42 ms | 2.73 ms |
+| (4) GHC start-up: read only closure from pkg db | 136 μs | 142 μs | 149 μs | 156 μs | 184 μs |
+| (5) Register a unit | 2.98 ms | 10.7 ms | 22.1 ms | 42.7 ms | 81.1 ms |
+
+The first 3 rows include the overhead of invoking `ghc-pkg` (about 1.5ms on this
+machine). Note that the last row still scales linearly with the size of the
+database.
+
+For reference:
+
+| Additional units |  1,000 | 2,000 | 4,000 | 8,000 | 16,000 |
+|---|---|---|---|---|---|
+| Today: Cabal configure pkg-db reads | 750 ms | 1.46 s | 2.93 s | 5.47 s | 10.6 s |
+| Today: GHC start-up pkg-db reads  | 4.2 ms | 12 ms | 28 ms | 58 ms | 127 ms |
+| Today: `ghc-pkg register` | 180 ms | 381 ms | 741 ms | 1.52 s | 2.76 s |
+| Today: write `.conf` file and call `ghc-pkg recache` | 646 ms | 1.27 s | 2.45 s | 5.16 s | 10.8 s |
 
 ## Alternatives
 
