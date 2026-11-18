@@ -14,12 +14,10 @@ a time and answers queries in a textual format. This falls short in a few respec
   - There is no way to ask for only the units and fields that are needed.
   - Every query goes through text.
   - There are no rules for how unit descriptions may change over time.
-  - There is no means of recording that a unit has been built in an additional
-    way (e.g. profiling) since it was first registered.
 
 We propose an extension to `hc-pkg` with selective queries and a new binary IPC
-format, define a shared registry that specifies a stable meaning for each field
-of a unit description, and provide a mechanism for registering additional ways.
+format, and define a shared registry that specifies a stable meaning for each
+field of a unit description.
 
 All tools that work with `hc-pkg` today keep working; the on-disk representation
 of package databases remains a matter private to each Haskell compiler.
@@ -180,35 +178,6 @@ for interacting with it via `ghc-pkg`. This does however mean that, while both
 still forced to interact with package databases via text. The information Cabal
 wants is already stored in binary form (twice!), but neither copy has a format
 that anyone other than its writer can rely on.
-
-## Ways
-
-A unit can be compiled in several *ways*, such as "profiling" or "dynamic". Code
-compiled in one way can only be used together with code compiled in the same
-way: building `q` with profiling requires `p` to have been built with profiling
-as well.
-
-What complicates things is that the ways of a unit are seldom all needed from
-the start. Typically, everything is first built in the vanilla way, and
-profiling is only asked for later on. At that point, the least amount of work
-would be to build all libraries in the profiling way, while continuing to use
-the already-built vanilla libraries. This is not possible today, for two reasons:
-
-  - When a unit is registered, its unit description does not say which ways the
-    unit was built with. The compiler finds that out by looking for the files of
-    the way it needs. There is no means of recording that another way has been
-    built since.  
-    `cabal-install` instead computes unit ids that depend on which ways were
-    requested, as well as on the unit ids of dependencies. Asking for
-    profiling thus gives a new unit id to every unit involved, and each of
-    these new units is built in full: its non-profiling libraries, which
-    already exist under the old unit id, are compiled and stored a second
-    time alongside the profiling ones.
-
-  - A unit description has a single `abi` field, yet the ABI of a unit can
-    differ from one way to another (e.g. profiling with automatically added
-    cost centres changes it). Cabal arbitrarily chooses the value of the `abi`
-    field from one of the ways that were built.
 
 ## Benchmarks: package database reads & writes
 
@@ -372,14 +341,13 @@ From the above analysis we derive the following requirements.
 
 ### Writes
 
-  - Recording that an additional way of a unit has been built must leave
-    everything already in the package database untouched, including when
-    several builds do so at the same time.
-
   - Registering a unit is cheap compared to building it, even in large
     package databases.
     (Sub-linear registration, i.e. $o(n)$ in the size of the database, is not
     a hard requirement.)
+
+  - Several processes can register units into the same package database at
+    the same time, without coordinating with each other.
 
   - Reproducibility: the answer to a query (including stamps) depends only on
     the query and on the records in the package databases, whichever tool wrote
@@ -418,7 +386,6 @@ The proposal consists of three components:
   - an extension of the Cabal specification, filling in what the original
     left out:
       - what the fields of a unit description are, and how they may change;
-      - way descriptions, recording the ways each unit has been built in;
       - the contents of a package database, and stacks of package databases;
   - extensions to the `hc-pkg` interface to support selective queries;
   - a standardised binary format for the input and output of `hc-pkg`.
@@ -457,32 +424,13 @@ The fields that hold installation directories (`import-dirs`, `library-dirs`,
 directory layout, as `pkg-config` does by deriving paths from a single
 `prefix`. This proposal does not define such a layout.
 
-#### Way descriptions
-
-A way description consists of:
-
-  - the unit id of the unit it belongs to,
-  - the way, as text chosen by the compiler and only ever compared for
-    equality (e.g. `"p"` for profiling, `"p_dyn"` for profiling dynamic, an
-    empty string for the vanilla way),
-  - field/value pairs, with fields defined by the registry under the same
-    rules as the fields of unit descriptions. The registry initially defines
-    two such fields: `abi` (the ABI hash of the unit in that way) and
-    `abi-depends` (the ABI hash of each dependency, built in the same way).
-
-The `abi` and `abi-depends` fields of unit descriptions are superseded by the
-corresponding fields of way descriptions. They remain in the registry for the
-benefit of existing readers; writers continue to fill them in as today for the
-benefit of such readers.
-
 #### Package databases
 
-A package database holds at most one unit description per unit id, and at most
-one way description per unit id and way.
+A package database holds at most one unit description per unit id.
 
 All queries work on **stacks** of package databases: a stack is an ordered list
 of package databases, in which a unit description in a later database shadows
-any with the same unit id in earlier ones (including all of its way descriptions).
+any with the same unit id in earlier ones.
 
 ### The `hc-pkg` interface
 
@@ -496,10 +444,9 @@ in the same format as `ghc --info`. Support for the binary format is indicated
 by `("Supports binary format","YES")`.
 
 `hc-pkg stamp` reports, for each package database in the stack (specified with
-`--global`, `--user` and `--package-db`, as for the query commands), a stamp,
-which is an opaque value that changes whenever any unit description or way
-description in that database changes. Each stamp is a pure function of the
-contents of its package database.
+`--global`, `--user` and `--package-db`, as for the query commands), a stamp:
+an opaque value that is a pure function of the entire contents of that package
+database, and changes whenever they do.
 
 When a command fails, `hc-pkg` exits with a non-zero status and reports the
 error on standard error, as it does today. A requested unit id that is not
@@ -510,13 +457,13 @@ found is not a failure (see [§ Queries](#queries)).
 The `describe` and `field` commands are extended in the following way (only
 with ``--binary``):
 
-  - `--deps` extends the selected units with their transitive dependencies
-    (following `depends` across the whole stack of package databases).
+  - `--deps` extends the selected units with their transitive dependencies,
+    across the whole stack of package databases. By default it follows
+    `depends`; `--deps=FIELDS` follows the given fields instead, whose values
+    must be lists of unit ids. This includes fields that `hc-pkg` does not
+    otherwise know.
   - Each unit's must-understand fields are reported (whether selected or not),
     and unknown fields are passed on; the caller decides what to do with them.
-  - `field` is extended with `--ways` to list the ways each unit has been built in;
-    the syntax `--ways=FIELDS` allows selecting specific fields; `describe`
-    outputs the full way descriptions.
 
 Queries using `field` and `describe` are mandated to take time proportional to
 the size of the answer, not the size of the overall databases.
@@ -524,31 +471,26 @@ the size of the answer, not the size of the overall databases.
 The `field` command can take several packages or units (with `--unit-id`),
 separated by commas as its fields are, e.g.
 `hc-pkg field --unit-id uid1,uid2 fld1,fld2`.  
-When certain unit ids are missing, `field` reports those without aborting the
-entire query. (This supports asking "which of these are installed?" in a single
-query.)
+When certain unit ids are missing, `field` reports them without aborting the
+entire query; these unit ids may be directly requested unit ids, or they may be
+unit ids reached via `--deps`. This supports asking "which of these are installed?"
+in a single query.
 
 For queries involving a large number of unit ids, `hc-pkg` accepts response
 files, using `@file` syntax (as GHC does).
 
 #### Registration
 
-`register --binary` takes unit descriptions and way descriptions together (see
+`register --binary` takes a list of unit descriptions (see
 [§ Messages](#messages)), and registers them atomically: either all of them are
 registered, or none are. It stores fields it does not know as-is (including
-private fields), and records which fields the message declares must-understand.  
-Way descriptions are always registered in the same package database as the unit
-they are for.
+private fields), and records which fields the message declares must-understand.
 
-Concurrent registration continues to work without special care by callers;
-registering a way that is already registered is an error if the new record is
-not identical to the previously inserted one.
+A unit description whose unit id is already in the package database replaces
+the existing one; other units are left untouched. (`cabal-install` relies on
+this to recover from an installation that was interrupted after registering.)
 
-Regardless of whether the binary format is used:
-  - `unregister` on a unit also removes all of its way descriptions;
-  - `expose`, `hide` and `trust` preserve the way descriptions of a unit;
-  - registering a unit with `register` or `update` removes any pre-existing way
-    descriptions of that unit.
+Concurrent registration continues to work without special care by callers.
 
 ### A binary IPC format
 
@@ -560,12 +502,6 @@ with the following encoding written in [CDDL](https://www.rfc-editor.org/rfc/rfc
 ```cddl
 unit-description = {
   "id" => unit-id,
-  * field-name => any,
-}
-
-way-description = {
-  "id"  => unit-id,
-  "way" => text,
   * field-name => any,
 }
 
@@ -602,9 +538,7 @@ unit-id    = text
 ```cddl
 register-input = {
   "units": [* unit-description],
-  "ways":  [* way-description],
   ? "unit-must-understand": [* field-name],  ; must-understand unit fields
-  ? "way-must-understand":  [* field-name],  ; must-understand way fields
 }
 ```
 
@@ -624,12 +558,6 @@ unit-result = {
   "fields": unit-description,         ; id + selected fields the unit has
   "must-understand": [* field-name],  ; must-understand fields of the unit
                                       ;   (whether selected or not)
-  ? "ways": { * text => way-result }, ; only with 'describe' or 'field --ways'
-}
-
-way-result = {
-  "fields": { * field-name => any },  ; selected fields of the way (minus id/way)
-  "must-understand": [* field-name],
 }
 ```
 
@@ -642,8 +570,7 @@ containing a single stamp (as text).
     `Cabal`.
 
   - `ghc-pkg` implements the extended interface (`--binary`, `--deps`, several
-    units in `field`, `--ways`, response files, `stamp`, `--info`), and
-    records way descriptions.
+    units in `field`, response files, `stamp`, `--info`).
 
     To answer `field` queries at a cost proportional to the answer, it needs to
     change how it stores package databases, for example by replacing its own
@@ -663,10 +590,6 @@ containing a single stamp (as text).
   - `cabal-install` asks `hc-pkg field --binary --deps` for fields of the units
     of the packages its solver may need (e.g. those reachable from its targets
     in the source package index), instead of reading every unit.
-
-    As way descriptions record which ways each unit has been built in, it can
-    also stop making unit ids depend on the ways requested, so that asking for
-    profiling only builds the profiling way of each unit (see [§ Ways](#ways)).
 
   - Other Haskell compilers implement the extended interface in their `hc-pkg`;
     how they store their package databases remains up to them.
@@ -747,6 +670,8 @@ written in that format. Alternatives considered for such an on-disk format:
 
 ## Extensions
 
+### Persistent worker
+
 `hc-pkg` could function as a persistent worker, through which tools communicate
 via a pair of handles passed to it at startup, using the same binary format.
 This amortises the process invocation cost, which matters most for build plans
@@ -755,6 +680,26 @@ with many small units (and on Windows where process invocations are expensive).
 In this mode, `hc-pkg` could also notify its caller whenever one of the package
 databases it was given changes, sending the new stamp. This serves long-running
 tools (e.g. IDEs), which would otherwise have to poll `hc-pkg stamp`.
+
+### Builds
+
+`cabal-install` derives unit ids via nix-style input hashing: a unit id is a
+hash of everything that goes into building the unit, including the unit ids of
+its dependencies.
+
+A unit can be built in several *ways* (vanilla, profiling, dynamic,
+etc.) and with various options (e.g. optimisation levels). The issue is that
+`cabal-install` hashes **all** inputs together when computing unit ids. An
+undesired consequence is that enabling profiling also requires rebuilding the
+vanilla way, as the unit id of every unit involved changes.
+
+To avoid this, we could allow several *builds* to be registered for a given
+unit id, each with its own ways, ABI and build products. Compilers and build
+tools would then select which build of each unit to use, for example:
+
+  - profiled dependencies, to link a profiled program;
+  - vanilla/dynamic/bytecode dependencies (as appropriate), to run a Template
+    Haskell splice.
 
 ## Appendix: Backpack
 
