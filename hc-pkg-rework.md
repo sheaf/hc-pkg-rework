@@ -252,14 +252,11 @@ information from the package database: at 16,000 units, GHC spends 127 ms and
 and nearly all of it is for irrelevant units (that the package does not depend
 on).
 
-There are several distinct costs here, which our proposed solution would address:
-
-  - The round-trip through text: use a binary encoding.
-  - The process invocation: allow direct reads without going through `hc-pkg`.
-  - The lack of selective queries: extend the specification accordingly.
-
-The main constraint is that any change to the specification that is meant to
-last needs to account for how unit descriptions change in practice.
+To address this, we suggest that Cabal be able to query `hc-pkg` for only the
+units and fields it cares about, doing so with a binary format. This requires
+Cabal and `hc-pkg` to agree on the meaning and runtime representation of fields
+in unit descriptions. For this agreement to last, it must account for how unit
+descriptions change in practice.
 
 ## History of changes to unit descriptions
 
