@@ -429,22 +429,24 @@ identified by name. Fields are sorted textually (the specific ordering is
 defined in [§ A binary IPC format](#a-binary-ipc-format)).  
 All fields except the unit id (the field named `id`) are optional, in the sense
 that writers may leave any of them out, and the registry never makes any other
-field a required field.  
-Writers can mark a field as one that readers must understand, so that a
-reader which sees a field it does not understand knows that ignoring it risks
-misinterpreting the rest of the unit description.
+field a required field.
 
-The meaning of each field is defined by a shared registry. In particular, each
-field must have a standalone meaning: a field may refer to other units by unit
-id, but not e.g. index into other fields.  
-The registry also defines what it means for each field to be absent
-(e.g. no dependencies for `depends`), which is equally set in stone.  
-Versioning works by introducing new fields instead of changing existing
-fields.  
-Private fields are another matter and can be added unilaterally; they are kept
-under the `x-` namespace and must be preserved by all tooling.  
-The registry reserves the field name `ways`, which `hc-pkg` uses to report the
-way descriptions of a unit (see [§ Queries](#queries)).
+A shared registry fixes, once and for all, the following information about each
+field:
+
+  - its meaning, which must stand alone (for instance, a field may refer to
+    other units by unit id, but not index into other fields);
+  - its type, built from a fixed set of primitive types (integers, text,
+    booleans, lists, records), whose respective binary encodings are specified
+    in [§ A binary IPC format](#a-binary-ipc-format);
+  - what it means to leave it out (e.g. "no dependencies" for `depends`);
+  - whether it is **must-understand**, i.e. whether a reader that ignores it
+    risks misinterpreting the rest of the unit description.
+
+Versioning works by introducing new fields, never by changing existing ones.
+
+Private fields (under the `x-` namespace) can be added unilaterally; they are
+never must-understand, and all tooling must preserve them.
 
 Paths in unit descriptions may be relative to the location of the package
 database, using `${pkgroot}`. The package root is not a field: it is determined
@@ -504,16 +506,16 @@ found is not a failure (see [§ Queries](#queries)).
 
 #### Queries
 
-The following extensions to `describe` and `field` are available only with
-`--binary`; without it, both commands behave as they do today.
+The `describe` and `field` commands are extended in the following way (only
+with ``--binary``):
 
-Both commands gain a `--deps` flag, which extends the selected units with their
-transitive dependencies (following `depends`, across the whole stack of package
-databases).  
-They both report "must understand" fields and pass on fields that they don't know;
-the caller decides what to do with that information.
-They both report way-specific information as a sub-record inside a virtual
-`ways` field assembled from all way descriptions available for a particular unit.
+  - `--deps` extends the selected units with their transitive dependencies
+    (following `depends` across the whole stack of package databases).
+  - Each unit's must-understand fields are reported (whether selected or not),
+    and unknown fields are passed on; the caller decides what to do with them.
+  - `field` is extended with `--ways` to list the ways each unit has been built in;
+    the syntax `--ways=FIELDS` allows selecting specific fields; `describe`
+    outputs the full way descriptions.
 
 Queries using `field` and `describe` are mandated to take time proportional to
 the size of the answer, not the size of the overall databases.
@@ -551,60 +553,80 @@ Regardless of whether the binary format is used:
 
 ### A binary IPC format
 
+Messages are encoded in a restricted subset of
+[**deterministically encoded CBOR**](https://www.rfc-editor.org/info/rfc8949/#section-4.2),
+which we specify below using [CDDL](https://www.rfc-editor.org/rfc/rfc8610).
+
 #### Records
 
-Unit descriptions and way descriptions are encoded in a restricted subset
-of [**deterministically encoded CBOR**](https://www.rfc-editor.org/info/rfc8949/#section-4.2):
+```cddl
+unit-description = {
+  "id" => unit-id,
+  * field-name => any,
+}
 
-  - A unit description is a map from field name to field values.
+way-description = {
+  "id"  => unit-id,
+  "way" => text,
+  * field-name => any,
+}
 
-  - Each field is given by text.
+field-name = text
+unit-id    = text
+```
 
   - Fields are ordered by the bytewise lexicographic order of the encoding of
     their field names (shorter names come first).
 
-  - All fields are optional, with the exception of `id`, which is required.
-    Absent fields are left out of the map, never encoded as `null`.
+  - Absent fields are left out of the map, never encoded as `null`.
 
-  - Must-understand fields are specified like [the `crit` parameter of COSE](https://www.rfc-editor.org/info/rfc9052/): an array of field names (in field order and
-    without duplicates), as the value associated to the integer key `0`.
-
-  - The registry uses the following subset of CBOR types:
+  - Values are encoded according to the type of their field
+    (see [§ Unit descriptions](#unit-descriptions)):
       - integers as CBOR integers,
       - text as text strings,
       - booleans as CBOR `true`/`false` values,
       - lists as arrays,
-      - records as maps from member names to values.
+      - records as maps from member names (as text) to values.
 
-    This set of types is fixed once and for all: the registry specifies how a
-    field of any other type is encoded using them (e.g. a floating-point number
-    as a decimal text string).
-
-  - Each field in the registry has a fixed type (and thus a fixed encoding).
-
-    For example, Backpack instantiations are encoded directly, recursively; a
-    definite unit is a text string, and an instantiated unit such as
-    `p[A=q[B=r:C]:D]` is a map with fields `instance-of` and `instantiations`.
-
-A way description is encoded in the same way, with two required fields:
-`id` (the unit id of its unit) and `way`.
+    Other types are expressed in terms of these.
 
 #### Messages
 
-`hc-pkg register --binary` expects as input a single CBOR map with keys `units`
-and `ways`, each an array of unit descriptions and way descriptions, respectively.
+`hc-pkg register --binary` expects CBOR in the following format:
 
-`hc-pkg field --binary` (and likewise `describe`) returns its output in a single
-CBOR map, with the following fields:
-  - `units`: an array of records, sorted by unit id (in the same ordering as
-    above), each containing:
-      - `id`
-      - the selected fields that the unit has
-      - under key `0`, the names of all must-understand fields of the unit
-      - if selected, `ways`: a map from each way to its way description,
-        leaving out the `id` and `way` fields of each way description.
-  - `missing`: a list of the requested unit ids/packages that are not in the
-    package database stack, sorted in the same way.
+```cddl
+register-input = {
+  "units": [* unit-description],
+  "ways":  [* way-description],
+  ? "unit-must-understand": [* field-name],  ; must-understand unit fields
+  ? "way-must-understand":  [* field-name],  ; must-understand way fields
+}
+```
+
+The "must-understand" list must conform to what the registry says "must-understand"
+fields are. These fields need not appear in any record supplied in the message.
+
+`hc-pkg field --binary` (and likewise `describe`) answers with CBOR in the
+following format:
+
+```cddl
+query-output = {
+  "units":   [* unit-result], ; sorted
+  "missing": [* text],        ; sorted
+}
+
+unit-result = {
+  "fields": unit-description,         ; id + selected fields the unit has
+  "must-understand": [* field-name],  ; must-understand fields of the unit
+                                      ;   (whether selected or not)
+  ? "ways": { * text => way-result }, ; only with 'describe' or 'field --ways'
+}
+
+way-result = {
+  "fields": { * field-name => any },  ; selected fields of the way (minus id/way)
+  "must-understand": [* field-name],
+}
+```
 
 `hc-pkg stamp` returns one line per input database, in input order, each
 containing a single stamp (as text).
@@ -612,8 +634,8 @@ containing a single stamp (as text).
 ## Impact
 
   - `ghc-pkg` implements the extended interface (`--binary`, `--deps`, several
-    units in `field`, response files, `stamp`, `--info`), and records way
-    descriptions.
+    units in `field`, `--ways`, response files, `stamp`, `--info`), and
+    records way descriptions.
 
     To answer `field` queries at a cost proportional to the answer, it needs to
     change how it stores package databases, for example by replacing its own
