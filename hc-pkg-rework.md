@@ -12,17 +12,17 @@ unit descriptions: the compiler's `hc-pkg` program, which registers units one at
 a time and answers queries in a textual format. This falls short in a few respects:
 
   - There is no way to ask for only the units and fields that are needed.
-  - Every query goes through text, and via an external process.
+  - Every query goes through text.
   - There are no rules for how unit descriptions may change over time.
   - There is no means of recording that a unit has been built in an additional
     way (e.g. profiling) since it was first registered.
 
-We propose extending the specification with a common format for package
-databases that natively supports selective queries and records the ways each
-unit has been built in, together with rules for how unit descriptions may
-evolve.
+We propose an extension to `hc-pkg` with selective queries and a new binary IPC
+format, define a shared registry that specifies a stable meaning for each field
+of a unit description, and provide a mechanism for registering additional ways.
 
-All tools that work with `hc-pkg` today keep working.
+All tools that work with `hc-pkg` today keep working; the on-disk representation
+of package databases remains a matter private to each Haskell compiler.
 
 ## What the Cabal specification says
 
@@ -344,45 +344,40 @@ From the above analysis we derive the following requirements.
 
 ### Queries
 
-  - All the queries in the table of [§ Planning and executing a build](#planning-and-executing-a-build)
+  - All the queries that build tools ask in the table of
+    [§ Planning and executing a build](#planning-and-executing-a-build)
     can be answered with a cost proportional only to the units and fields
-    concerned, not to the overall size of the package database.
+    concerned, not to the overall size of the package database. (This leaves
+    out the query by module name: only the compiler asks this, and it can
+    continue to answer it by its own means.)
 
-  - The compiler and other tools are at liberty to add their own derived data
-    (of any shape) to the package database in order to speed up their own
-    access patterns, without requiring any coordination with any other tooling,
-    and without breaking existing readers or writers.
-
-    Computing derived data must not require reading the package database in
-    full: for example, an index from package names to units only needs the
-    package name of every unit.
+  - A build tool needs only a bounded number of `hc-pkg` invocations, however
+    many units it is concerned with.
 
   - The database should support a mechanism to let build tools know that it has
     changed since they last read it.
 
-  - Build tools can read the package databases of every Haskell compiler in the
-    same way, with a single library; it needs no code specific to each compiler.
+  - Build tools can query the package databases of all Haskell compilers that
+    support this proposal in the same way.
 
 ### Writes
 
-  - Nothing in a package database is ever modified in place. In particular,
-    recording that an additional way of a unit has been built must leave
+  - Recording that an additional way of a unit has been built must leave
     everything already in the package database untouched, including when
     several builds do so at the same time.
 
-  - Reproducibility: a given set of records should always result in the same
-    bytes, whichever tool wrote them, even when the tool does not know all of
-    their fields. Moreover, where a package database is stored on disk should
-    not affect its contents.
+  - Reproducibility: the answer to a query (including stamps) depends only on
+    the query and on the records in the package databases, whichever tool wrote
+    them, even when that tool does not know all of their fields. Moreover, where
+    a package database is stored on disk should not affect its contents.
 
 ### Compatibility across unit description changes
 
-  - A reader can tell when a unit description relies on something it does not
-    understand, so that it knows not to proceed. No risk of silently
-    misinterpreting the data.
+  - A reader can tell when a unit description contains a field it does not
+    understand.
 
-  - A new field (however its values are represented) needs a release only of
-    the tool that wants this field. No coordination required between e.g. GHC
+  - Adding a new field (however its values are represented) needs a release only
+    of the tool that wants this field. No coordination required between e.g. GHC
     and Cabal.
 
   - Internal details about how any particular tool represents unit descriptions
@@ -397,20 +392,21 @@ From the above analysis we derive the following requirements.
   - Non-Haskell users (Bazel, nix, Buck2) should be able to adapt to the new
     format without particular difficulties, if they choose to do so.
 
-  - The library must have only `boot` package dependencies and build with
-    every GHC version that Cabal supports.
+  - The library that encodes and decodes the binary format, used by both
+    `ghc-pkg` and Cabal, must have only `boot` package dependencies and build
+    with every GHC version that Cabal supports.
 
 ## Proposal
 
-The proposal consists of two separate components:
+The proposal consists of three components:
 
   - an extension of the Cabal specification, filling in what the original
     left out:
       - what the fields of a unit description are, and how they may change;
-      - the contents of a package database: unit descriptions and way
-        descriptions,
-      - which queries a package database answers;
-  - a common binary format for package databases.
+      - way descriptions, recording the ways each unit has been built in;
+      - the contents of a package database, and stacks of package databases;
+  - extensions to the `hc-pkg` interface to support selective queries;
+  - a standardised binary format for the input and output of `hc-pkg`.
 
 ### Extension to the Cabal specification
 
@@ -423,7 +419,8 @@ All fields except the unit id (the field named `id`) are optional, in the sense
 that writers may leave any of them out, and the registry never makes any other
 field a required field.  
 Writers can mark a field as one that readers must understand, so that a
-reader which sees a field it does not understand knows not to proceed.
+reader which sees a field it does not understand knows that ignoring it risks
+misinterpreting the rest of the unit description.
 
 The meaning of each field is defined by a shared registry. In particular, each
 field must have a standalone meaning: a field may refer to other units by unit
@@ -510,7 +507,7 @@ way descriptions are always registered in the same package database as the
 unit they accompany.
 
 Concurrent registration continues to work without special care by callers;
-registering a way that is already registed is an error if the new record is
+registering a way that is already registered is an error if the new record is
 not identical to the previously inserted one.
 
 Calling `unregister` on a unit also removes all of its way descriptions.
@@ -526,27 +523,35 @@ TODO
 
 ## Impact
 
-  - `ghc-pkg` writes each package database in the common format whenever the
-    database changes, as it does today for `package.cache`, and answers the
-    selective queries from it. This replaces `ghc-pkg`'s own section of
-    `package.cache`, whose format depends on the version of `Cabal-syntax` it
-    was built with. The `.conf` files and GHC's section are unaffected.  
+  - `ghc-pkg` implements the extended interface (`--binary`, `--deps`, several
+    units in `field`, `stamp`, `--info`), and records way descriptions.
 
-    `ghc-pkg` also gains commands to register and unregister way descriptions.  
-    Its `expose`, `hide` and `trust` commands keep working, by removing a unit
-    description and adding a different one.
+    To answer `field` queries at a cost proportional to the answer, it needs to
+    change how it stores package databases, for example by replacing its own
+    section of `package.cache` (whose format depends on the version of
+    `Cabal-syntax` it was built with) with an indexed one. This is a matter
+    private to GHC.
 
-  - `Cabal` calls the library instead of running `ghc-pkg`. `Cabal-syntax`
-    needs to pass on fields it does not know, for `ghc-pkg`'s sake.
+  - Cabal asks `hc-pkg field --binary --deps` for the units it needs, instead of
+    reading every unit with `ghc-pkg dump`, and registers units with
+    `hc-pkg register --binary`. `Cabal-syntax` needs to pass on fields it does
+    not know, for `hc-pkg`'s sake.
 
-    For compilers that don't implement this proposal (e.g. older compilers),
-    Cabal keeps reading package databases as it does today.
+    For compilers whose `hc-pkg` does not support the binary format (as
+    reported by `hc-pkg --info`), Cabal keeps reading package databases as it
+    does today.
 
-  - Other Haskell compilers make their package databases available in the
-    common format, and implement the new queries in their `hc-pkg`.
+  - `cabal-install` reads the few fields its solver needs of every unit with
+    `hc-pkg field`. As way descriptions record which ways each unit has been
+    built in, it can also stop making unit ids depend on the ways requested, so
+    that asking for profiling only builds the profiling way of each unit (see
+    [§ Ways](#ways)).
+
+  - Other Haskell compilers implement the extended interface in their `hc-pkg`;
+    how they store their package databases remains up to them.
 
   - Other tools (Bazel, nix, Buck2) are not broken (they can continue to use
-    the textual interface), but can adapt to the new format for its performance
+    the textual interface), but can adopt the binary format for its performance
     benefits.
 
 ## Alternatives
