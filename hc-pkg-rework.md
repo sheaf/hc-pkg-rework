@@ -411,6 +411,9 @@ field:
   - whether it is **must-understand**, i.e. whether a reader that ignores it
     risks misinterpreting the rest of the unit description.
 
+The initial contents of the registry are given in
+[§ Appendix: the initial registry](#appendix-the-initial-registry).
+
 Versioning works by introducing new fields, never by changing existing ones.
 
 Private fields (under the `x-` namespace) can be added unilaterally; they are
@@ -777,7 +780,8 @@ is encoded as (in
     ] } }
 ```
 
-These types appear in two fields of the registry:
+These types appear in two fields of the
+[registry](#appendix-the-initial-registry):
 
 ```cddl
 instantiated-with = [* instantiation]
@@ -788,3 +792,78 @@ exposed-module = {
   ? "reexport" => module,       ; is this a re-export of another module?
 }
 ```
+
+## Appendix: the initial registry
+
+Types are written in [CDDL](https://www.rfc-editor.org/rfc/rfc8610), using
+`unit-id` from [§ Records](#records), `exposed-module` and `instantiation` from
+[§ Appendix: Backpack](#appendix-backpack), and the following:
+
+```cddl
+path           = text      ; may start with ${pkgroot}
+module-name    = text
+version        = [+ uint]  ; e.g. [9, 14, 2] for 9.14.2
+abi-hash       = bstr
+abi-dependency = { "unit" => unit-id, "abi" => abi-hash }
+```
+
+| Field | Type | Field absent = ? | Meaning |
+|---|---|---|---|
+| `id` | `unit-id` | (required) | The unit id. |
+| `name` | `text` | unknown | Name of the package the unit belongs to. |
+| `version` | `version` | unknown | Version of the package the unit belongs to. |
+| `lib-name` | `text` | the main library | Name of the sub-library within its package. |
+| `indefinite` | `bool` | `false` | **Must-understand.** Whether the unit has module holes. |
+| `instantiated-with` | `[* instantiation]` | not instantiated | **Must-understand.** The unit's module holes and how each is filled (if at all). |
+| | | | |
+| `depends` | `[* unit-id]` | no dependencies | See below. |
+| `abi` | `abi-hash` | unknown | ABI hash of the unit's compiled code. |
+| `abi-depends` | `[* abi-dependency]` | not recorded | ABI hash of each dependency, as it was when the unit was compiled against it. |
+| | | | |
+| `exposed` | `bool` | `false` | Whether the unit is in scope without being requested explicitly (e.g. without `-package`). |
+| `visibility` | `"public" / "private"` | `"public"` for a main library, `"private"` for a sub-library | Whether units of other packages may depend on the unit. |
+| `exposed-modules` | `[* exposed-module]` | none | Exposed modules, including re-exports. |
+| `hidden-modules` | `[* module-name]` | none | Hidden modules. |
+| `trusted` | `bool` | `false` | Whether the unit is trusted, in the sense of Safe Haskell. |
+| | | | |
+| `import-dirs` | `[* path]` | none | Directories holding the unit's interface files. |
+| `hs-libraries` | `[* text]` | none | Names of the unit's own libraries. |
+| `library-dirs` | `[* path]` | none | Directories holding the unit's libraries, and those of `extra-libraries`. |
+| `library-dirs-static` | `[* path]` | same as `library-dirs` (?) | Like `library-dirs`, used when linking statically. |
+| `dynamic-library-dirs` | `[* path]` | same as `library-dirs` (?) | Like `library-dirs`, for dynamic libraries. |
+| `bytecode-library-dirs` | `[* path]` | same as `library-dirs` | Like `library-dirs`, for bytecode libraries. |
+| `data-dir` | `path` | no data files | Directory holding the unit's data files. |
+| | | | |
+| `extra-libraries` | `[* text]` | none | Names of foreign (e.g. C) libraries to link with. |
+| `extra-libraries-static` | `[* text]` | none (?) | Replaces `extra-libraries` when linking statically. |
+| `extra-ghci-libraries` | `[* text]` | same as `extra-libraries` | Replaces `extra-libraries` when loading the unit into an interpreter (e.g. GHCi). |
+| `include-dirs` | `[* path]` | none | Directories to search for the C header files in `includes`. |
+| `includes` | `[* text]` | none | C header files to include when compiling C code that uses the unit. |
+| `cc-options` | `[* text]` | none | Options to pass to the C compiler when compiling C code that uses the unit. |
+| `cxx-options` | `[* text]` | none | Like `cc-options`, for the C++ compiler. |
+| `ld-options` | `[* text]` | none | Options to pass to the linker when linking with the unit. |
+| `frameworks` | `[* text]` | none | macOS frameworks to link with. |
+| `framework-dirs` | `[* path]` | none | Directories to search for `frameworks`. |
+| | | | |
+| `haddock-interfaces` | `[* path]` | no documentation | Haddock interface files of the unit. |
+| `haddock-html` | `[* path]` | no documentation | Locations of the unit's HTML documentation. |
+| | | | |
+| `license` | `text` | `NONE` | SPDX license expression of the package. |
+| `author`, `category`, `copyright`, `description`, `homepage`, `maintainer`, `package-url`, `stability`, `synopsis` | `text` | unknown | Free text, from the package description. |
+
+Some fields of the textual format are deliberately left out of the registry:
+
+  - `name` in the textual format is the *munged* package name (e.g.
+    `z-p-z-sub` for the sub-library `sub` of `p`), with `package-name`
+    giving the actual package name for sub-libraries only. The registry's
+    `name` is always the package name, and `lib-name` names the sub-library;
+    the munged name can be computed from them.
+  - `key`: a legacy copy of `id`, for GHC 7.10.
+  - `hugs-options`: no longer supported.
+  - `pkgroot`: not a field (see [§ Unit descriptions](#unit-descriptions)).
+
+`depends` must list every unit whose interface files or libraries are needed
+to compile against the unit or to link with it. Units used only to build the
+unit (such as those used only by its Template Haskell splices or as compiler
+plugins) need not be listed. Listing every dependency declared in the package
+description, as writers do today, is a valid over-approximation.
