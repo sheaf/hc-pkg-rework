@@ -537,6 +537,39 @@ TODO: actually specify the format. See "Open questions" below.
     the textual interface), but can adapt to the new format for its performance
     benefits.
 
+## Alternatives
+
+Instead of continuing to require that Cabal go through `hc-pkg`, we could insist
+it have first-class access to the package database, just like the compiler does.
+That is, we would require a Haskell library interface for package database queries.
+
+The main advantage is that this would avoid the cost of out-of-process calls,
+which would mainly benefit build plans with many small units (and Windows, where
+process invocations tend to be more expensive).
+
+The major downside is that, instead of only requiring committing to an IPC format,
+it requires the entire ecosystem to commit to an on-disk representation for
+package databases. This reverses a central decision of the original Cabal
+proposal, which was careful to make the on-disk package database format a matter
+private to each compiler. Moreover, the format would need to be sufficiently
+standardised for non-Haskell tooling to be able to read package databases
+written in that format. Alternatives considered for such an on-disk format:
+
+  - **CBOR**. Works well as an IPC format, less so as a database format, because
+    it stores data row-by-row. It would need separate indices to speed up
+    queries.
+  - **Apache Arrow**. Works both as an IPC format and a database format. Uses
+    columnar storage which supports fast selective queries. A bit more complex,
+    and doesn't have a good story for concurrent writes (we would need something
+    like [Delta Lake](https://delta.io/),
+    [git](https://git-scm.com/),
+    [Iceberg](https://iceberg.apache.org/), or
+    [Lance](https://docs.rs/lance/latest/lance/):
+    immutable files, an append-only log of atomic commits, and periodic compaction).
+  - **SQLite**. A database format, not an IPC format. Works well for concurrent
+    writers, but lacks reproducibility (the bytes depend on the order in which
+    rows were inserted).
+
 ## Open questions
 
 The main questions are about the common format:
