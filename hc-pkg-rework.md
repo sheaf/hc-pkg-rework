@@ -256,9 +256,9 @@ on).
 
 Writes are less frequent than reads, but they suffer from the same problem:
 calling `ghc-pkg register` (as `Setup register` does) or writing a `.conf` file
-and running `ghc-pkg recache` (as `cabal-install` does) takes time proportional
-to the size of the package database, which is a cost builds pay each time a unit
-is registered:
+and running `ghc-pkg recache` (as `cabal-install` does) decodes and re-encodes
+every unit in the package database (`recache` even re-parses every `.conf`
+file), which is a cost builds pay each time a unit is registered:
 
 | Additional units | 1,000 | 2,000 | 4,000 | 8,000 | 16,000 |
 |---|---|---|---|---|---|
@@ -376,8 +376,10 @@ From the above analysis we derive the following requirements.
     everything already in the package database untouched, including when
     several builds do so at the same time.
 
-  - Registering units takes time proportional to the records being registered,
-    not to the overall size of the package database.
+  - Registering a unit is cheap compared to building it, even in large
+    package databases.
+    (Sub-linear registration, i.e. $o(n)$ in the size of the database, is not
+    a hard requirement.)
 
   - Reproducibility: the answer to a query (including stamps) depends only on
     the query and on the records in the package databases, whichever tool wrote
@@ -536,9 +538,7 @@ files, using `@file` syntax (as GHC does).
 registered, or none are. It stores fields it does not know as-is (including
 private fields), and records which fields the message declares must-understand.  
 Way descriptions are always registered in the same package database as the unit
-they are for.  
-`register --binary` is mandated to take time proportional to the records being
-registered, not to the size of the overall databases.
+they are for.
 
 Concurrent registration continues to work without special care by callers;
 registering a way that is already registered is an error if the new record is
@@ -691,9 +691,14 @@ measured as follows:
 | (4) GHC start-up change: read only closure from pkg db | 136 μs | 142 μs | 149 μs | 156 μs | 184 μs |
 | (5) Register a unit | 2.98 ms | 10.7 ms | 22.1 ms | 42.7 ms | 81.1 ms |
 
-The first 3 rows include the overhead of invoking `ghc-pkg` (about 1.5ms on this
-machine). Note that the last row still scales linearly with the size of the
-database.
+The first 3 rows include the overhead of invoking `ghc-pkg` (about 1.5 ms on this
+machine). Registration (row 5) remains linear in the size of the database, with
+a poor constant factor: `ghc-pkg` rewrites its `package.cache` file on every
+insertion, and that file holds every unit description (twice over: once for GHC,
+once for `ghc-pkg` itself). A more compact storage format (e.g. keeping
+only an index for the necessary queries and moving the rest to cold per-unit
+files) could bring this down substantially (in our experiments, 12ms for a
+package database with 16,000 extra units).
 
 For reference:
 
