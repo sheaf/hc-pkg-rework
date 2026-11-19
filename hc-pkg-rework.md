@@ -1,26 +1,8 @@
-# A stable binary interface to package databases
+# A stable layout for package databases
 
 ## Summary
 
-The Cabal specification defines the *installed package description* as the way
-for the build system to tell the compiler which libraries are available.
-What it describes is nowadays called a *unit* (as it is not a package in Cabal's
-sense), so in this document we will call these **unit descriptions**.
-
-The specification gives the build system a single mechanism for working with
-unit descriptions: the compiler's `hc-pkg` program, which registers units one at
-a time and answers queries in a textual format. This falls short in a few respects:
-
-  - There is no way to ask for only the units and fields that are needed.
-  - Every query goes through text.
-  - There are no rules for how unit descriptions may change over time.
-
-We propose an extension to `hc-pkg` with selective queries and a new binary IPC
-format, and define a shared registry that specifies a stable meaning for each
-field of a unit description.
-
-All tools that work with `hc-pkg` today keep working; the on-disk representation
-of package databases remains a matter private to each Haskell compiler.
+TODO: text from Duncan.
 
 ## What the Cabal specification says
 
@@ -38,25 +20,54 @@ lays out the interface between Cabal and a Haskell compiler `hc`:
     some implementation-specific way; how it does so is not constrained by the
     Cabal."
 
-As far as we are concerned, we find the specification to be incomplete in two
-significant ways:
+The specification is mysteriously silent on the exact syntax used for unit
+descriptions (§3.4 "Syntax of installed package description" is empty), which
+means it says nothing about how the set of fields, or their meaning, may change
+over time.
 
-  1. It is mysteriously silent on the exact syntax used for unit descriptions
-     (§3.4 "Syntax of installed package description" is empty), which means it
-     says nothing about how the set of fields, or their meaning, may change over
-     time.
+The specification has also fallen behind practice: `dump` and `recache`, two
+`ghc-pkg` commands that build tools have long depended on, are not part of it.
 
-  2. It provides no way to query several unit descriptions at once, nor to ask
-     for multiple fields without asking for all of them. All it defines are:
+## The asymmetry
 
-       - `describe`: all fields of one unit,
-       - `field`: one field of one unit,
-       - `list`: the names of all units (without any fields).
+The Cabal specification makes the on-disk storage of package databases a matter
+private to each Haskell compiler. This results in a significant asymmetry: the
+compiler can read its own package database as it likes, while all other tools
+that wish to interact with the package database are forced to do so via a
+separate `hc-pkg` process, and its associated textual format.
 
-     In practice, this gap was filled by `ghc-pkg dump` (which Cabal has relied
-     on since 2008), but it's a crude solution.
+This section reviews how GHC stores package databases, and how they are read
+and written today, at what cost. It then states what we require of a better
+arrangement, and outlines how the asymmetry can be resolved.
 
-## Planning and executing a build
+### GHC's package database format
+
+Before GHC 6.12, a package database was a single text file, `package.conf`,
+which both `ghc-pkg` and `ghc` parsed. As parsing a single text file was slow
+([GHC#2089](https://gitlab.haskell.org/ghc/ghc/-/work_items/2089)), GHC 6.12
+changed it to become a directory of `.conf` files (one per unit) plus a
+binary `package.cache` file that `ghc-pkg` regenerates each time the database
+changes. This `package.cache` file was a `Binary` encoding of Cabal's
+`InstalledPackageInfo` type.
+
+To avoid depending on `Cabal` (e.g. to avoid locking users of the `ghc` library
+into a single `Cabal` version), from GHC 7.10 the format changed: [GHC
+got its own type](https://gitlab.haskell.org/ghc/ghc/-/commit/27d6c089549a2ee815940e6630a54cb372bbbcd2) ([`GenericUnitInfo`/`DbUnitInfo`](https://gitlab.haskell.org/ghc/ghc/-/blob/5b841d824afba607de31f9dafae3afca9ce528b9/libraries/ghc-boot/GHC/Unit/Database.hs#L103-113) in `ghc-boot`),
+and the `package.cache` file has since had [two sections](https://gitlab.haskell.org/ghc/ghc/-/commit/8d7a1dcdbee47a980d0ecc8fa8e9336866a75d1b):
+one for GHC, and then the full dump of all `Binary`-encoded
+`InstalledPackageInfo` for `ghc-pkg`, with `ghc-pkg` being able to write both
+and convert between them.
+
+As a result, `package.cache` contains two sections, each private to the program
+that reads them:
+
+  - GHC's section is defined by a type in `ghc-boot`, and is only readable by
+    GHCs that ship with the same (or compatible) `ghc-boot`. Its layout has
+    changed between GHC releases with no change to the file's version number.
+  - `ghc-pkg`'s section is serialised using the `Binary InstalledPackageInfo`
+    instance of the `Cabal-syntax` it was linked against.
+
+### Overview of package database interactions
 
 Suppose we invoke `cabal-install` to build a library `q` which depends on
 another library `p`. Today, that works as follows:
@@ -119,67 +130,57 @@ requires reading information from the package database:
 | Package name | Which units provide this package, and what do they depend on? | `cabal-install`'s solver |
 | Module name | Which units expose this module? | the compiler |
 
-## Status quo
+### Reading package databases
 
-Today, nearly all of these queries are answered by reading every unit.
+GHC never goes through `hc-pkg`: it reads `package.cache` directly, in the form
+that suits it, and reads nothing else. It does not look at the `.conf` files,
+nor does it check whether `package.cache` is out of date with respect to them.
 
-In the example above, Cabal needs to know only a few things about `p` (and its
-transitive dependencies). Theoretically, Cabal could query `hc-pkg` one unit at
-a time, but that means one process invocation per unit; moreover `ghc-pkg`
-today is not very efficient at answering repeated queries of this nature. In
-practice, Cabal asks for the unit descriptions of all units in the package
-database at once using `ghc-pkg dump`, and then goes from there.
+Other tools cannot do the same, as `package.cache` uses GHC's private format
+which can change across GHC versions. Theoretically, Cabal could query `hc-pkg`
+one unit at a time, but that means one process invocation per unit; moreover
+`ghc-pkg` today is not very efficient at answering repeated queries of this
+nature.  
+In practice, Cabal asks for the unit descriptions of all units in the package
+database at once using `ghc-pkg dump`, and then goes from there. `cabal-install`
+does the same, reading all unit descriptions at once to build up its own
+in-memory representation which it then indexes itself.
 
-`cabal-install` does the same, reading all unit descriptions at once to build up
-its own in-memory representation which it then indexes itself. To check what is
-already installed, it does not consult the package database at all: it lists the
-contents of the directory it installs units into.
+Both do so each time they run: `ghc-pkg` renders every unit description as
+text, the tool parses that text back, and the result is discarded when the tool
+exits. A tool could not keep it for its next run in any case, as it has no way
+to know whether the package database changed in the meantime.
 
-Registering `q` goes through `hc-pkg` as well: Cabal renders `q`'s unit
-description to text and hands it over (either piping it to `hc-pkg register`,
-or writing a `q-abc.conf` file directly and then calling `ghc-pkg recache`).
+### Registering and installing units
 
-The compiler is in a different position: it never goes through `hc-pkg`, and
-is free to read its own package database in whichever way it likes. GHC also
-reads every unit at start-up, whichever units it was asked to use, and works
-out from them which unit exposes which module.
+To register a unit, `cabal-install` places a new `.conf` file into the package
+database, and then calls `ghc-pkg recache`. The first step is exactly right: it
+touches nothing but the new unit, and extends to several processes registering
+concurrently. The second step is needed because GHC reads nothing but
+`package.cache`. The problem lies in how it is carried out: `recache`
+regenerates `package.cache` from scratch, re-parsing every `.conf` file in the
+package database, although only one of them is new.
 
-### GHC's package database format
+Registered units are of two kinds:
 
-Before GHC 6.12, a package database was a single text file, `package.conf`,
-which both `ghc-pkg` and `ghc` parsed. As parsing a single text file was slow
-([GHC#2089](https://gitlab.haskell.org/ghc/ghc/-/work_items/2089)), GHC 6.12
-changed it to become a directory of `.conf` files (one per unit) plus a
-binary `package.cache` file that `ghc-pkg` regenerates each time the database
-changes. This `package.cache` file was a `Binary` encoding of Cabal's
-`InstalledPackageInfo` type.
+  - **In-place units** (e.g. local packages of a cabal project) keep their
+    build artifacts within the build tree, while their unit descriptions (in
+    separate package databases) point to these artifacts. As both the build
+    artifacts and the unit descriptions are only written by a single tool (e.g.
+    `cabal-install` invocations within that project), that tool is able to keep
+    them consistent.
+  - **Installed units** on the other hand place their build artifacts in
+    a permanent location, typically one that is shared between projects and
+    written to by several processes. In this case, no single tool is in a
+    position to keep them consistent.
 
-To avoid depending on `Cabal` (e.g. to avoid locking users of the `ghc` library
-into a single `Cabal` version), from GHC 7.10 the format changed: [GHC
-got its own type](https://gitlab.haskell.org/ghc/ghc/-/commit/27d6c089549a2ee815940e6630a54cb372bbbcd2) ([`GenericUnitInfo`/`DbUnitInfo`](https://gitlab.haskell.org/ghc/ghc/-/blob/5b841d824afba607de31f9dafae3afca9ce528b9/libraries/ghc-boot/GHC/Unit/Database.hs#L103-113) in `ghc-boot`),
-and the `package.cache` file has since had [two sections](https://gitlab.haskell.org/ghc/ghc/-/commit/8d7a1dcdbee47a980d0ecc8fa8e9336866a75d1b):
-one for GHC, and then the full dump of all `Binary`-encoded
-`InstalledPackageInfo` for `ghc-pkg`, with `ghc-pkg` being able to write both
-and convert between them.
+Today, the unit description of an installed unit is kept apart from its build
+products: a `.conf` file in the package database points to build products
+elsewhere. This is so even in the `cabal-install` store, which gives each unit
+a directory for its build products, but keeps unit descriptions in a separate
+package database.
 
-The net result is that `package.cache` contains two sections, each private to the
-program that reads them:
-
-  - GHC's section is defined by a type in `ghc-boot`, and is only readable by
-    GHCs that ship with the same (or compatible) `ghc-boot`. Its layout has
-    changed between GHC releases with no change to the file's version number.
-  - `ghc-pkg`'s section is serialised using the `Binary InstalledPackageInfo`
-    instance of the `Cabal-syntax` it was linked against.
-
-This does abide by the Cabal specification: how GHC stores unit descriptions
-is its own private business; all it is required to do is expose functionality
-for interacting with it via `ghc-pkg`. This does however mean that, while both
-`ghc` and `ghc-pkg` have in effect moved to a `Binary` encoding, `Cabal` is
-still forced to interact with package databases via text. The information Cabal
-wants is already stored in binary form (twice!), but neither copy has a format
-that anyone other than its writer can rely on.
-
-## Benchmarks: package database reads & writes
+### Benchmarks: package database reads & writes
 
 We measured how much work (time/allocation) is spent reading off information
 from a package database with an increasing amount of additional (irrelevant)
@@ -220,8 +221,7 @@ it cares about.
 The central observation is how much more Cabal pays than GHC to read the same
 information from the package database: at 16,000 units, GHC spends 127 ms and
 357 MB reading the databases, while Cabal spends 10.6 s and 44.6 GB (!),
-and nearly all of it is for irrelevant units (that the package does not depend
-on).
+and pays this again each time it runs.
 
 Writes are less frequent than reads, but they suffer from the same problem:
 calling `ghc-pkg register` (as `Setup register` does) or writing a `.conf` file
@@ -234,13 +234,125 @@ file), which is a cost builds pay each time a unit is registered:
 | `./Setup register`: `ghc-pkg update` | 180 ms | 381 ms | 741 ms | 1.52 s | 2.76 s |
 | `cabal-install`: write `.conf` file, `ghc-pkg recache`| 646 ms | 1.27 s | 2.45 s | 5.16 s | 10.8 s |
 
-To address these issues, we suggest that Cabal be able to query `hc-pkg` for
-only the units and fields it cares about, doing so with a binary format. This
-requires Cabal and `hc-pkg` to agree on the meaning and runtime representation
-of fields in unit descriptions. For this agreement to last, it must account for
-how unit descriptions change in practice.
+(NB: `ghc-pkg update` is faster because it loads the existing units from
+`package.cache` and parses only the new description, while `recache` regenerates
+`package.cache` by re-parsing every `.conf` file.)
+
+### Requirements for package databases
+
+#### Reads & writes
+
+  - Queries require work that depends only on the result of the query and on
+    how much the database changed since the tool last ran, not on the size of
+    the database.
+
+    Preferably, queries can be answered without requiring a separate program
+    invocation.
+
+  - Registering a unit is cheap compared to building it, even in large
+    package databases.
+    (Sub-linear registration, i.e. $o(n)$ in the size of the database, is not
+    a hard requirement.)
+
+  - Writes can be concurrent and are atomic.
+
+#### Adoption
+
+  - Tools read and write the package databases of every Haskell compiler in
+    the same way; they don't need special logic for each different Haskell
+    compiler.
+
+  - Existing released tools must keep working. This includes GHC (and other
+    Haskell compilers), Cabal and `cabal-install`.
+
+  - Other build tools (Bazel, nix, Buck2) should preferably keep working
+    unchanged. Where one of them does need changes to keep working, the
+    required change should be small.
+
+  - Non-Haskell users (Bazel, nix, Buck2) should be able to adopt the proposal
+    without particular difficulties, if they choose to do so.
+
+### Resolving the asymmetry
+
+To resolve the asymmetry, we could extend the interface of `hc-pkg` to make it
+able to answer, in reasonable time, the queries that its consumers want to ask.
+But... which are those? The set of queries tools may want to make is not a
+closed set that is known in advance, so an educated guess (informed by the
+queries tools make today) would only be a best effort.
+
+GHC never had that problem, as it is in control of its own format. Other tools
+should be in the same position: able to derive their own view of the collection
+of unit descriptions in a package database, which they should be able to keep
+up to date cheaply.
+
+This leaves the question of how tools get hold of the unit descriptions: handed
+over by `hc-pkg` (as `ghc-pkg dump` does today), or read directly from where
+they are stored.
+
+What tools need from a package database follows from the kind of queries they
+make:
+
+  - To look up information by unit id, a tool only needs to read the unit
+    description of that specific unit.
+  - For queries that range over the whole package database (e.g. a lookup by
+    package name), tools derive their own views of the data. To keep such
+    views up to date, they need to be able to find out which units have been
+    added since the tool last ran.
+  - To register a unit, a tool needs to be able to add it without disturbing
+    other units, or other tools doing the same concurrently.
+
+Storing each unit as its own entry in the file system, named by its unit id,
+provides all of this with no further machinery:
+
+  - an entry is found by its unit id alone,
+  - the file system records which entries exist and when each was last changed,
+  - creating an entry is atomic,
+  - separate entries do not interfere with each other.
+
+Handing unit descriptions over through `hc-pkg` would instead require every
+compiler to implement a mechanism that conveys what has changed. With one entry
+per unit, all that is missing is for the specification to say what the entries
+are, so that every tool can rely on them.
+
+The same goes for GHC, whose own view of a package database is `package.cache`.
+It can be kept up to date in the same way, by processing only the units that
+have changed, instead of being regenerated from scratch as `ghc-pkg recache`
+does today.
+
+As for installed units, the unit description and the build products belong
+together. If an installed unit is a single directory, which holds its unit
+description alongside its build products, then:
+
+  - A unit description and its build products appear together, when the
+    directory is moved into place. Neither is ever present without the other.
+  - Processes installing the same unit at the same time need no coordination:
+    one of them wins.
+  - Removing a unit is deleting its directory.
+  - A unit is self-contained: it can be copied or moved as a whole.
+
+A directory also leaves room for more to be recorded about a unit after it has
+been installed, by adding to its directory, without replacing its unit
+description: for example, that the unit has since been built with profiling
+as well.
+
+This settles where unit descriptions are stored, but not their exact contents.
+Once tools read unit descriptions directly, with no `hc-pkg` in between, two
+more things need to be agreed upon.
+
+The first is how a unit description is encoded. We keep the existing textual
+format: it is what every tool already reads and writes, sometimes by hand. Its
+main drawback is the cost of parsing, which matters much less once a tool
+parses a unit description once and keeps the result, instead of parsing all of
+them each time it runs.
+
+The second is what the fields of a unit description are, what they mean, and
+how they may change over time.
 
 ## History of changes to unit descriptions
+
+The Cabal specification does not say what the fields of a unit description are,
+what they mean, or how they may change over time (§3.4). To fill this in, we
+first look at how unit descriptions have changed in practice.
 
 Over time, tools change what they record about installed units, and they may
 also change their internal representation of that information. These changes may
@@ -317,47 +429,10 @@ then carried on and misread. Of course, no format can make an older reader
 understand a genuinely new concept, but we can at least stop a reader before it
 blunders on.
 
-## Requirements
+### Requirements for unit descriptions
 
-From the above analysis we derive the following requirements.
-
-### Reads
-
-  - All the queries that build tools ask in the table of
-    [§ Planning and executing a build](#planning-and-executing-a-build)
-    can be answered with a cost proportional only to the units and fields
-    concerned, not to the overall size of the package database. (This leaves
-    out the query by module name: only the compiler asks this, and it can
-    continue to answer it by its own means.)
-
-  - A build tool needs only a bounded number of `hc-pkg` invocations, however
-    many units it is concerned with.
-
-  - The database should support a mechanism to let build tools know that it has
-    changed since they last read it.
-
-  - Build tools can query the package databases of all Haskell compilers that
-    support this proposal in the same way.
-
-### Writes
-
-  - Registering a unit is cheap compared to building it, even in large
-    package databases.
-    (Sub-linear registration, i.e. $o(n)$ in the size of the database, is not
-    a hard requirement.)
-
-  - Several processes can register units into the same package database at
-    the same time, without coordinating with each other.
-
-  - Reproducibility: the answer to a query (including stamps) depends only on
-    the query and on the records in the package databases, whichever tool wrote
-    them, even when that tool does not know all of their fields. Moreover, where
-    a package database is stored on disk should not affect its contents.
-
-### Compatibility across unit description changes
-
-  - A reader can tell when a unit description contains a field it does not
-    understand.
+  - A reader can tell when a unit description relies on something it does not
+    understand, so that it knows not to proceed.
 
   - Adding a new field (however its values are represented) needs a release only
     of the tool that wants this field. No coordination required between e.g. GHC
@@ -366,323 +441,123 @@ From the above analysis we derive the following requirements.
   - Internal details about how any particular tool represents unit descriptions
     must not require changes to the format.
 
-### Adoption
-
-  - Existing released tools must keep working. This includes GHC (and other
-    Haskell compilers), Cabal, `cabal-install`, other build tools (Bazel, nix,
-    Buck2).
-
-  - Non-Haskell users (Bazel, nix, Buck2) should be able to adapt to the new
-    format without particular difficulties, if they choose to do so.
-
-  - The library that encodes and decodes the binary format, used by both
-    `ghc-pkg` and Cabal, must have only `boot` package dependencies and build
-    with every GHC version that Cabal supports.
-
 ## Proposal
 
-The proposal consists of three components:
+TODO: flesh this out.
 
-  - an extension of the Cabal specification, filling in what the original
-    left out:
-      - what the fields of a unit description are, and how they may change;
-      - the contents of a package database, and stacks of package databases;
-  - extensions to the `hc-pkg` interface to support selective queries;
-  - a standardised binary format for the input and output of `hc-pkg`.
+### Package database layout
 
-### Extension to the Cabal specification
+`<pkgDbRoot>/<unit-id>/unit.conf`
 
-#### Unit descriptions
+The unit description keeps the `.conf` extension, as its contents are in the
+same format as today's `<unit-id>.conf` files.
 
-Each unit description is specified by field/value pairs, in which fields are
-identified by name. Fields are sorted textually (the specific ordering is
-defined in [§ A binary IPC format](#a-binary-ipc-format)).  
-All fields except the unit id (the field named `id`) are optional, in the sense
-that writers may leave any of them out, and the registry never makes any other
-field a required field.
+Paths in a unit description may start with `${unitroot}`, which stands for the
+directory that contains the unit description (as `${pcfiledir}` does in
+`pkg-config`). This is what allows a unit to be copied or moved as a whole.
+`${pkgroot}` keeps its current meaning: the directory that contains the package
+database.
 
-A shared registry fixes, once and for all, the following information about each
-field:
+### Writes and change detection
 
-  - its meaning, which must stand alone (for instance, a field may refer to
-    other units by unit id, but not index into other fields);
-  - its type (which determines its encoding: see [§ Records](#records));
-  - what it means to leave it out (e.g. "no dependencies" for `depends`);
-  - whether it is **must-understand**, i.e. whether a reader that ignores it
-    risks misinterpreting the rest of the unit description.
+  - writers: write-to-temp and rename, remove by unlink; then call
+    `hc-pkg recache`. An existing unit description is never edited in place,
+    but it can be replaced by a new one in the same way (e.g. when an in-place
+    unit is rebuilt, or by `hc-pkg expose`/`hide`)
+  - `hc-pkg recache` brings the compiler's own cache up to date by processing
+    only what has changed, and marks the package database as changed, so that
+    one stat answers "anything changed?"
+  - readers: a listing gives the units that were added or removed; the
+    modification time of a unit description tells whether it was replaced
+  - registering a unit is complete once `hc-pkg recache` has run. If a writer
+    is interrupted before calling it, the unit is present but the compiler
+    does not know about it yet; the next `hc-pkg recache`, by any tool, repairs
+    this. `recache` is cheap and can be repeated safely.
+  - existing writers: a `<unit-id>.conf` file placed directly in a package
+    database, as existing tools do, is a request to register that unit.
+    `hc-pkg recache` moves it to `<unit-id>/unit.conf` (replacing any unit
+    description already there) and prints a deprecation warning. If it cannot
+    do so, it fails with an error; it never ignores such a file. After
+    `recache`, a package database only contains unit directories, and tools
+    that read it directly can disregard any `<unit-id>.conf` file they come
+    across, as that unit is not registered yet. This is a transitional
+    mechanism, to be removed in a later release.
+    TODO: test with released `cabal-install`, nix and Bazel.
 
-The initial contents of the registry are given in
-[§ Appendix: the initial registry](#appendix-the-initial-registry).
+### Unit descriptions
 
-Versioning works by introducing new fields, never by changing existing ones.
-
-Private fields (under the `x-` namespace) can be added unilaterally; they are
-never must-understand, and all tooling must preserve them.
-
-Paths in unit descriptions may be relative to the location of the package
-database, using `${pkgroot}`. The package root is not a field: it is determined
-by where the database is; readers expand `${pkgroot}` themselves.  
-The fields that hold installation directories (`import-dirs`, `library-dirs`,
-`data-dir`, etc.) could be left out altogether for units that follow an agreed
-directory layout, as `pkg-config` does by deriving paths from a single
-`prefix`. This proposal does not define such a layout.
-
-#### Package databases
-
-A package database holds at most one unit description per unit id.
-
-All queries work on **stacks** of package databases: a stack is an ordered list
-of package databases, in which a unit description in a later database shadows
-any with the same unit id in earlier ones.
-
-### The `hc-pkg` interface
-
-The `describe`, `field` and `register` commands gain a new `--binary` flag,
-which tells them to use the binary format specified in
-[§ A binary IPC format](#a-binary-ipc-format). Without `--binary`, these
-commands keep their current syntax.
-
-`hc-pkg --info` reports the features it supports, as a list of key/value pairs
-in the same format as `ghc --info`. Support for the binary format is indicated
-by `("Supports binary format","YES")`.
-
-`hc-pkg stamp` reports, for each package database in the stack (specified with
-`--global`, `--user` and `--package-db`, as for the query commands), a stamp:
-an opaque value that is a pure function of the entire contents of that package
-database, and changes whenever they do.
-
-When a command fails, `hc-pkg` exits with a non-zero status and reports the
-error on standard error, as it does today. A requested unit id that is not
-found is not a failure (see [§ Queries](#queries)).
-
-#### Queries
-
-The `describe` and `field` commands are extended in the following way (only
-with ``--binary``):
-
-  - `--deps` extends the selected units with their transitive dependencies,
-    across the whole stack of package databases. By default it follows
-    `depends`; `--deps=FIELDS` follows the given fields instead, whose values
-    must be lists of unit ids. This includes fields that `hc-pkg` does not
-    otherwise know.
-  - Each unit's must-understand fields are reported (whether selected or not),
-    and unknown fields are passed on; the caller decides what to do with them.
-
-Queries using `field` and `describe` are mandated to take time proportional to
-the size of the answer, not the size of the overall databases.
-
-The `field` command can take several packages or units (with `--unit-id`),
-separated by commas as its fields are, e.g.
-`hc-pkg field --unit-id uid1,uid2 fld1,fld2`.  
-When certain unit ids are missing, `field` reports them without aborting the
-entire query; these unit ids may be directly requested unit ids, or they may be
-unit ids reached via `--deps`. This supports asking "which of these are installed?"
-in a single query.
-
-For queries involving a large number of unit ids, `hc-pkg` accepts response
-files, using `@file` syntax (as GHC does).
-
-#### Registration
-
-`register --binary` takes a list of unit descriptions (see
-[§ Messages](#messages)), and registers them atomically: either all of them are
-registered, or none are. It stores fields it does not know as-is (including
-private fields), and records which fields the message declares must-understand.
-
-A unit description whose unit id is already in the package database replaces
-the existing one; other units are left untouched. (`cabal-install` relies on
-this to recover from an installation that was interrupted after registering.)
-
-Concurrent registration continues to work without special care by callers.
-
-### A binary IPC format
-
-Messages are encoded in [**deterministically encoded CBOR**](https://www.rfc-editor.org/info/rfc8949/#section-4.2),
-with the following encoding written in [CDDL](https://www.rfc-editor.org/rfc/rfc8610).
-
-#### Records
-
-```cddl
-unit-description = {
-  "id" => unit-id,
-  * field-name => any,
-}
-
-field-name = text
-unit-id    = text
-```
-
-  - Fields are ordered by the bytewise lexicographic order of the encoding of
-    their field names (shorter names come first).
-
-  - Field values are CBOR data items. As CBOR is self-describing, any reader
-    (including `hc-pkg`) can skip, store and pass on fields it does not know
-    without knowing their types, and can check that they are deterministically
-    encoded. The registry is therefore not limited to a fixed set of types: a
-    new field may bring a new type, as long as it has a single, deterministic
-    encoding. The registry follows these conventions:
-
-    | Type | Encoding |
-    |------|----------|
-    | integer, text, byte string, boolean | the corresponding CBOR type |
-    | list | array |
-    | record | map from member name to value |
-    | sum type | singleton map from tag to value |
-
-    Absent fields and record members are left out, never encoded as `null`.
-
-    See [§ Appendix: Backpack](#appendix-backpack) for an example with nested
-    records, lists, sum types and optional members.
-
-#### Messages
-
-`hc-pkg register --binary` expects CBOR in the following format:
-
-```cddl
-register-input = {
-  "units": [* unit-description],
-  ? "unit-must-understand": [* field-name],  ; must-understand unit fields
-}
-```
-
-The "must-understand" list must conform to what the registry says "must-understand"
-fields are. These fields need not appear in any record supplied in the message.
-
-`hc-pkg field --binary` (and likewise `describe`) answers with CBOR in the
-following format:
-
-```cddl
-query-output = {
-  "units":   [* unit-result], ; sorted
-  "missing": [* text],        ; sorted
-}
-
-unit-result = {
-  "fields": unit-description,         ; id + selected fields the unit has
-  "must-understand": [* field-name],  ; must-understand fields of the unit
-                                      ;   (whether selected or not)
-}
-```
-
-`hc-pkg stamp` returns one line per input database, in input order, each
-containing a single stamp (as text).
+  - unit descriptions keep the existing textual format; its syntax is
+    specified once, as a general syntax for records, so that it can serve for
+    other kinds of records later on
+  - registry, must-understand fields, etc
 
 ## Impact
 
-  - A small library implements the binary format, used by both `ghc-pkg` and
-    `Cabal`.
+- GHC: no change to the compiler. It keeps reading `package.cache` and nothing
+  else.
 
-  - `ghc-pkg` implements the extended interface (`--binary`, `--deps`, several
-    units in `field`, response files, `stamp`, `--info`).
+  Hadrian would need to install GHC's own libraries using the new layout.
 
-    To answer `field` queries at a cost proportional to the answer, it needs to
-    change how it stores package databases, for example by replacing its own
-    section of `package.cache` (whose format depends on the version of
-    `Cabal-syntax` it was built with) with an indexed one. This is a matter
-    private to GHC.
+- `ghc-pkg`: reads and writes package databases in the new layout, writing
+  atomically; keeps its textual interface for existing tools. `recache` and
+  `register` bring `package.cache` up to date by processing only the units that
+  have changed, instead of regenerating it from scratch. They also mark the
+  package database as changed, for the benefit of tools that read it directly.
+  It translates `${unitroot}` when writing `package.cache`, so that GHC does not
+  need to know about it, and expands it in its textual output as it does
+  `${pkgroot}`. For a transitional period, `recache` converts any
+  `<unit-id>.conf` file it finds in a package database to the new layout, with
+  a deprecation warning.
 
-  - Cabal asks `hc-pkg field --binary --deps` for the units it needs, instead of
-    reading every unit with `ghc-pkg dump`, and registers units with
-    `hc-pkg register --binary`. `Cabal-syntax` needs to pass on fields it does
-    not know, for `hc-pkg`'s sake.
+- Cabal: reads unit descriptions directly, instead of calling `ghc-pkg dump`.
+  It keeps no view of its own.
+  - When it is given its dependencies by unit id (as `cabal-install`, Stack
+    and nix do), it reads only the unit descriptions of those units and of
+    their transitive dependencies, each found by its unit id.
+  - Otherwise, it reads every unit description, as it must find units by
+    package name.
 
-    For compilers whose `hc-pkg` does not support the binary format (as
-    reported by `hc-pkg --info`), Cabal keeps reading package databases as it
-    does today.
+  To register a unit, Cabal either calls `hc-pkg register`, which is unchanged,
+  or writes the unit description itself and calls `hc-pkg recache`. In the
+  latter case it writes the unit description in the new layout. Released
+  versions, which write a `<unit-id>.conf` file, keep working for as long as
+  `recache` converts such files.
 
-  - `cabal-install` asks `hc-pkg field --binary --deps` for fields of the units
-    of the packages its solver may need (e.g. those reachable from its targets
-    in the source package index), instead of reading every unit.
+  Cabal keeps using `hc-pkg` as it does today for compilers that do not
+  implement the proposal.
 
-  - Other Haskell compilers implement the extended interface in their `hc-pkg`;
-    how they store their package databases remains up to them.
+- `cabal-install`: keeps its own view of each package database, in a format of
+  its choosing, and brings it up to date on each run; installs a unit into its
+  store as a single directory that includes the unit description, and then
+  calls `ghc-pkg recache` as it does today. The store no longer has a separate
+  package database: the store directory itself is the package database.
 
-  - Other tools (Bazel, nix, Buck2) are not broken (they can continue to use
-    the textual interface), but can adopt the binary format for its performance
-    benefits.
+- Other compilers: nothing required; tools keep using their `hc-pkg`. Adopting
+  the layout gives tools direct access to their package databases as well.
+
+- Other tools: they may adopt the layout if they choose to.
+  - Buck2 registers units with `ghc-pkg register`: nothing required.
+  - nix writes `.conf` files and calls `ghc-pkg recache`: expected to keep
+    working for as long as `recache` converts such files, and to move to the
+    new layout eventually. TODO: verify.
+  - Bazel does the same, but as build actions with declared inputs and
+    outputs, in which `recache` cannot move files. It is expected to need a
+    small change: write the new layout, or use `ghc-pkg register`.
+    TODO: verify.
 
 ## Benchmarks of the proposed approach
 
-We benchmarked the proposal using the same approach as
-[§ Benchmarks: package database reads & writes](#benchmarks-package-database-reads--writes).
-Some of the queries required for the steps described in
-[§ Planning and executing a build](#planning-and-executing-a-build)
-measured as follows:
-
-| Additional units | 1,000 | 2,000 | 4,000 | 8,000 | 16,000 |
-|---|---|---|---|---|---|
-| (1) Solver query keyed by package name | 2.13 ms | 2.12 ms | 2.13 ms | 2.18 ms | 2.37 ms |
-| (2) Are these 28 plan units installed? | 2.03 ms | 2.02 ms | 2.11 ms | 2.03 ms | 2.34 ms |
-| (3) Cabal configure query | 2.36 ms | 2.44 ms | 2.95 ms | 2.42 ms | 2.73 ms |
-| (4) GHC start-up change: read only closure from pkg db | 136 μs | 142 μs | 149 μs | 156 μs | 184 μs |
-| (5) Register a unit | 2.98 ms | 10.7 ms | 22.1 ms | 42.7 ms | 81.1 ms |
-
-The first 3 rows include the overhead of invoking `ghc-pkg` (about 1.5 ms on this
-machine). Registration (row 5) remains linear in the size of the database, with
-a poor constant factor: `ghc-pkg` rewrites its `package.cache` file on every
-insertion, and that file holds every unit description (twice over: once for GHC,
-once for `ghc-pkg` itself). A more compact storage format (e.g. keeping
-only an index for the necessary queries and moving the rest to cold per-unit
-files) could bring this down substantially (in our experiments, 12ms for a
-package database with 16,000 extra units).
-
-For reference:
-
-| Additional units |  1,000 | 2,000 | 4,000 | 8,000 | 16,000 |
-|---|---|---|---|---|---|
-| Today: Cabal configure pkg-db reads | 750 ms | 1.46 s | 2.93 s | 5.47 s | 10.6 s |
-| Today: GHC start-up pkg-db reads  | 4.2 ms | 12 ms | 28 ms | 58 ms | 127 ms |
-| Today: `ghc-pkg register` | 180 ms | 381 ms | 741 ms | 1.52 s | 2.76 s |
-| Today: write `.conf` file and call `ghc-pkg recache` | 646 ms | 1.27 s | 2.45 s | 5.16 s | 10.8 s |
+TODO: cold cache build at 1k...16k units; warm refresh (stat root, list,
+stat records) on Linux and Windows; Cabal configure reading its closure by
+unit id; one registration with incremental recache.
 
 ## Alternatives
 
-Instead of continuing to require that Cabal go through `hc-pkg`, we could insist
-it have first-class access to the package database, just like the compiler does.
-That is, we would require a Haskell library interface for package database queries.
-
-This presents several substantial advantages:
-
-  - It would be faster than out-of-process calls to `hc-pkg`.
-  - A common library serves all compilers and Cabal alike, sharing the
-    implementation across the ecosystem instead of confining it to individual
-    compiler implementations.
-
-The major downside is that, instead of only requiring committing to an IPC format,
-it requires the entire ecosystem to commit to an on-disk representation for
-package databases. This reverses a central decision of the original Cabal
-proposal, which was careful to make the on-disk package database format a matter
-private to each compiler. Moreover, the format would need to be sufficiently
-standardised for non-Haskell tooling to be able to read package databases
-written in that format. Alternatives considered for such an on-disk format:
-
-  - **CBOR**. Works well as an IPC format, less so as a database format, because
-    it stores data row-by-row. It would need separate indices to speed up
-    queries.
-  - **Apache Arrow**. Works both as an IPC format and a database format. Uses
-    columnar storage which supports fast selective queries. A bit more complex,
-    and doesn't have a good story for concurrent writes (we would need something
-    like [Delta Lake](https://delta.io/),
-    [git](https://git-scm.com/),
-    [Iceberg](https://iceberg.apache.org/), or
-    [Lance](https://docs.rs/lance/latest/lance/):
-    immutable files, an append-only log of atomic commits, and periodic compaction).
-  - **SQLite**. A database format, not an IPC format. Works well for concurrent
-    writers, but lacks reproducibility (the bytes depend on the order in which
-    rows were inserted).
+- extend `hc-pkg` with selective queries, optionally with a binary wire format
+- a shared binary on-disk format (e.g. Apache Arrow, SQLite)
+- a binary encoding (e.g. CBOR) for individual unit descriptions
 
 ## Extensions
-
-### Persistent worker
-
-`hc-pkg` could function as a persistent worker, through which tools communicate
-via a pair of handles passed to it at startup, using the same binary format.
-This amortises the process invocation cost, which matters most for build plans
-with many small units (and on Windows where process invocations are expensive).
-
-In this mode, `hc-pkg` could also notify its caller whenever one of the package
-databases it was given changes, sending the new stamp. This serves long-running
-tools (e.g. IDEs), which would otherwise have to poll `hc-pkg stamp`.
 
 ### Builds
 
@@ -703,167 +578,3 @@ tools would then select which build of each unit to use, for example:
   - profiled dependencies, to link a profiled program;
   - vanilla/dynamic/bytecode dependencies (as appropriate), to run a Template
     Haskell splice.
-
-## Appendix: Backpack
-
-With Backpack, units become recursive: an instantiated unit fills each of its
-module holes with a module of another unit, which may itself be instantiated.
-
-For example, consider an indefinite unit `p` with three module holes, `A` `B`
-and `C`. A possible instantiation might look like
-`p[A=text-2.1:Data.Text,B=<B>,C=q[D=<D>]:M]`:
-
-  - `A` is filled with `Data.Text` from the `text-2.1` unit,
-  - `B` is left unfilled,
-  - `C` is filled with the module `M` of the instantiation `q[D=<D>]`.
-
-A unit is either definite (like `text-2.1`) or an instantiated unit
-(like `q[D=<D>]`):
-
-```cddl
-; a sum type
-unit = { "definite"     => unit-id }
-     / { "instantiated" => instantiated-unit }
-```
-
-An instantiated unit consists of an indefinite unit (that is, a unit that
-contains module holes) together with a list of how its module holes are filled:
-
-```cddl
-instantiated-unit = {
-  "instance-of"    => unit-id,
-  "instantiations" => [* instantiation],
-}
-
-instantiation = {
-  "hole"   => module-name,
-  "module" => module,
-}
-
-module-name = text
-```
-
-Module holes left unfilled are represented as modules without a unit:
-
-```cddl
-module = {
-  "name"   => module-name,
-  ? "unit" => unit,        ; a module without a unit stands for a module hole
-}
-```
-
-so that `D=<D>` is represented as `{ "hole": "D", "module": { "name": "D" } }`.
-
-Putting it all together, the unit `p[A=text-2.1:Data.Text,B=<B>,C=q[D=<D>]:M]`
-is encoded as (in
-[CBOR diagnostic notation](https://www.rfc-editor.org/rfc/rfc8949#section-8)):
-
-```cbor
-{ "instantiated":
-  { "instance-of": "p"
-  , "instantiations":
-    [ { "hole": "A"
-      , "module": { "name": "Data.Text"
-                  , "unit": { "definite": "text-2.1" } } }
-    , { "hole": "B"
-      , "module": { "name": "B" } }
-    , { "hole": "C"
-      , "module":
-        { "name": "M"
-        , "unit":
-          { "instantiated":
-            { "instance-of": "q"
-            , "instantiations":
-                [ { "hole": "D"
-                  , "module": { "name": "D" } }
-                ] } } } }
-    ] } }
-```
-
-These types appear in two fields of the
-[registry](#appendix-the-initial-registry):
-
-```cddl
-instantiated-with = [* instantiation]
-exposed-modules   = [* exposed-module]
-
-exposed-module = {
-  "name"       => module-name,
-  ? "reexport" => module,       ; is this a re-export of another module?
-}
-```
-
-## Appendix: the initial registry
-
-Types are written in [CDDL](https://www.rfc-editor.org/rfc/rfc8610), using
-`unit-id` from [§ Records](#records), `exposed-module` and `instantiation` from
-[§ Appendix: Backpack](#appendix-backpack), and the following:
-
-```cddl
-path           = text      ; may start with ${pkgroot}
-module-name    = text
-version        = [+ uint]  ; e.g. [9, 14, 2] for 9.14.2
-abi-hash       = bstr
-abi-dependency = { "unit" => unit-id, "abi" => abi-hash }
-```
-
-| Field | Type | Field absent = ? | Meaning |
-|---|---|---|---|
-| `id` | `unit-id` | (required) | The unit id. |
-| `name` | `text` | unknown | Name of the package the unit belongs to. |
-| `version` | `version` | unknown | Version of the package the unit belongs to. |
-| `lib-name` | `text` | the main library | Name of the sub-library within its package. |
-| `indefinite` | `bool` | `false` | **Must-understand.** Whether the unit has module holes. |
-| `instantiated-with` | `[* instantiation]` | not instantiated | **Must-understand.** The unit's module holes and how each is filled (if at all). |
-| | | | |
-| `depends` | `[* unit-id]` | no dependencies | See below. |
-| `abi` | `abi-hash` | unknown | ABI hash of the unit's compiled code. |
-| `abi-depends` | `[* abi-dependency]` | not recorded | ABI hash of each dependency, as it was when the unit was compiled against it. |
-| | | | |
-| `exposed` | `bool` | `false` | Whether the unit is in scope without being requested explicitly (e.g. without `-package`). |
-| `visibility` | `"public" / "private"` | `"public"` for a main library, `"private"` for a sub-library | Whether units of other packages may depend on the unit. |
-| `exposed-modules` | `[* exposed-module]` | none | Exposed modules, including re-exports. |
-| `hidden-modules` | `[* module-name]` | none | Hidden modules. |
-| `trusted` | `bool` | `false` | Whether the unit is trusted, in the sense of Safe Haskell. |
-| | | | |
-| `import-dirs` | `[* path]` | none | Directories holding the unit's interface files. |
-| `hs-libraries` | `[* text]` | none | Names of the unit's own libraries. |
-| `library-dirs` | `[* path]` | none | Directories holding the unit's libraries, and those of `extra-libraries`. |
-| `library-dirs-static` | `[* path]` | same as `library-dirs` (?) | Like `library-dirs`, used when linking statically. |
-| `dynamic-library-dirs` | `[* path]` | same as `library-dirs` (?) | Like `library-dirs`, for dynamic libraries. |
-| `bytecode-library-dirs` | `[* path]` | same as `library-dirs` | Like `library-dirs`, for bytecode libraries. |
-| `data-dir` | `path` | no data files | Directory holding the unit's data files. |
-| | | | |
-| `extra-libraries` | `[* text]` | none | Names of foreign (e.g. C) libraries to link with. |
-| `extra-libraries-static` | `[* text]` | none (?) | Replaces `extra-libraries` when linking statically. |
-| `extra-ghci-libraries` | `[* text]` | same as `extra-libraries` | Replaces `extra-libraries` when loading the unit into an interpreter (e.g. GHCi). |
-| `include-dirs` | `[* path]` | none | Directories to search for the C header files in `includes`. |
-| `includes` | `[* text]` | none | C header files to include when compiling C code that uses the unit. |
-| `cc-options` | `[* text]` | none | Options to pass to the C compiler when compiling C code that uses the unit. |
-| `cxx-options` | `[* text]` | none | Like `cc-options`, for the C++ compiler. |
-| `ld-options` | `[* text]` | none | Options to pass to the linker when linking with the unit. |
-| `frameworks` | `[* text]` | none | macOS frameworks to link with. |
-| `framework-dirs` | `[* path]` | none | Directories to search for `frameworks`. |
-| | | | |
-| `haddock-interfaces` | `[* path]` | no documentation | Haddock interface files of the unit. |
-| `haddock-html` | `[* path]` | no documentation | Locations of the unit's HTML documentation. |
-| | | | |
-| `license` | `text` | `NONE` | SPDX license expression of the package. |
-| `author`, `category`, `copyright`, `description`, `homepage`, `maintainer`, `package-url`, `stability`, `synopsis` | `text` | unknown | Free text, from the package description. |
-
-Some fields of the textual format are deliberately left out of the registry:
-
-  - `name` in the textual format is the *munged* package name (e.g.
-    `z-p-z-sub` for the sub-library `sub` of `p`), with `package-name`
-    giving the actual package name for sub-libraries only. The registry's
-    `name` is always the package name, and `lib-name` names the sub-library;
-    the munged name can be computed from them.
-  - `key`: a legacy copy of `id`, for GHC 7.10.
-  - `hugs-options`: no longer supported.
-  - `pkgroot`: not a field (see [§ Unit descriptions](#unit-descriptions)).
-
-`depends` must list every unit whose interface files or libraries are needed
-to compile against the unit or to link with it. Units used only to build the
-unit (such as those used only by its Template Haskell splices or as compiler
-plugins) need not be listed. Listing every dependency declared in the package
-description, as writers do today, is a valid over-approximation.
