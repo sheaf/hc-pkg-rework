@@ -152,12 +152,21 @@ to know whether the package database changed in the meantime.
 ### Registering and installing units
 
 To register a unit, `cabal-install` places a new `.conf` file into the package
-database, and then calls `ghc-pkg recache`. The first step is exactly right: it
-touches nothing but the new unit, and extends to several processes registering
-concurrently. The second step is needed because GHC reads nothing but
-`package.cache`. The problem lies in how it is carried out: `recache`
-regenerates `package.cache` from scratch, re-parsing every `.conf` file in the
-package database, although only one of them is new.
+database, and then calls `ghc-pkg recache`. This is exactly the right kind of
+approach:
+
+  - Placing a new file touches nothing but the new unit, and the mechanism
+    extends naturally to concurrent registration.
+  - `ghc-pkg recache` updates GHC's view of the database. This makes sense
+    because each package database belongs to a single compiler, and it avoids
+    GHC having to do any work at startup to figure out whether its view is
+    up to date. (The set of tools interacting with the package database is
+    open ended, so `ghc-pkg recache` neednt't be in the business of
+    synchronising their own views.)
+
+The problem with the second step is that, today, `ghc-pkg recache` regenerates
+`package.cache` from scratch, re-parsing every `.conf` file in the package
+database, although only one of them is new.
 
 Registered units are of two kinds:
 
@@ -279,9 +288,9 @@ closed set that is known in advance, so an educated guess (informed by the
 queries tools make today) would only be a best effort.
 
 GHC never had that problem, as it is in control of its own format. Other tools
-should be in the same position: able to derive their own view of the collection
-of unit descriptions in a package database, which they should be able to keep
-up to date cheaply.
+should be in the same position, as far as access to the unit descriptions goes:
+able to derive their own view of the collection of unit descriptions in a
+package database, which they should be able to keep up to date cheaply.
 
 This leaves the question of how tools get hold of the unit descriptions: handed
 over by `hc-pkg` (as `ghc-pkg dump` does today), or read directly from where
@@ -312,10 +321,12 @@ compiler to implement a mechanism that conveys what has changed. With one entry
 per unit, all that is missing is for the specification to say what the entries
 are, so that every tool can rely on them.
 
-The same goes for GHC, whose own view of a package database is `package.cache`.
-It can be kept up to date in the same way, by processing only the units that
-have changed, instead of being regenerated from scratch as `ghc-pkg recache`
-does today.
+Every view is then kept up to date in the same way, by processing only the
+units that have changed. This includes GHC's own view, `package.cache`:
+`ghc-pkg recache` still brings it up to date, but no longer by regenerating it
+from scratch. Other tools bring their views up to date when they next run,
+or straight away when they are the ones registering the unit. What's important
+is to make such synchronisation cheap.
 
 As for installed units, the unit description and the build products belong
 together. If an installed unit is a single directory, which holds its unit
@@ -627,6 +638,8 @@ it is to adapt to the change); that's summarised in a separate table below.
 
       - Very fast queries (e.g. the Cabal configure query with 16k additional
         units could take 400µs instead of the proposal's 14ms).
+      - Whenever a unit is registered, the database is brought up to date for
+        every tool at once.
 
     - **Cons**
 
