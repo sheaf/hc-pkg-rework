@@ -22,12 +22,7 @@ lays out the interface between Cabal and a Haskell compiler `hc`:
     some implementation-specific way; how it does so is not constrained by the
     Cabal."
 
-The specification is mysteriously silent on the exact syntax used for unit
-descriptions (§3.4 "Syntax of installed package description" is empty), which
-means it says nothing about how the set of fields, or their meaning, may change
-over time.
-
-The specification has also fallen behind practice: `dump` and `recache`, two
+The specification has fallen behind practice: `dump` and `recache`, two
 `ghc-pkg` commands that build tools have long depended on, are not part of it.
 
 ## The asymmetry
@@ -337,111 +332,11 @@ been installed, by adding to its directory, without replacing its unit
 description: for example, that the unit has since been built with profiling
 as well (see [§ Builds](#builds)).
 
-This settles where unit descriptions are stored, but not their exact contents.
-Once tools read unit descriptions directly, with no `hc-pkg` in between, two
-more things need to be agreed upon.
-
-The first is how a unit description is encoded. We keep the existing textual
-format: it is what every tool already reads and writes, sometimes by hand. Its
-main drawback is the cost of parsing, which matters much less once a tool
-parses a unit description once and keeps the result, instead of parsing all of
-them each time it runs.
-
-The second is what the fields of a unit description are, what they mean, and
-how they may change over time.
-
-## History of changes to unit descriptions
-
-The Cabal specification does not say what the fields of a unit description are,
-what they mean, or how they may change over time (§3.4). To fill this in, we
-first look at how unit descriptions have changed in practice.
-
-Over time, tools change what they record about installed units, and they may
-also change their internal representation of that information. These changes may
-or may not need to reach the stored format; when they do, it affects readers
-that do not know about the change (e.g. readers who only understand the old
-version of the format).
-
-The first question is whether anything actually changed; two isomorphic ways of
-representing information should be stored the same way, according to the
-[principle of equivalence](https://ncatlab.org/nlab/show/principle+of+equivalence).  
-If something did change, can we meaningfully compare the old and the new, i.e.
-can we take one side and [**forget**](https://ncatlab.org/nlab/show/forgetful+functor)
-some things to obtain the other? If we can't, the meaning changed, and no
-design of the serialisation format can make up for that. If we can, the change
-is a combination of [stuff, structure, properties](https://ncatlab.org/nlab/show/stuff,+structure,+property):
-
-  - **Stuff** concerns which objects are being described. Here, we are talking
-    only about installed units, but allowing executables to be registered
-    (an addition suggested in [Cabal#8434](https://github.com/haskell/cabal/issues/8434))
-    would constitute new stuff.
-
-  - **Structure** is the information we record about the objects we are
-    describing. For example, the units a unit depends on (`depends`), or the C
-    libraries it must be linked against (`extra-libraries`).
-
-  - **Properties** are facts that are guaranteed to hold; the data
-    representation doesn't change. For example:  
-      - a free text field may have the property of being a valid Haskell module
-        name.
-      - a package database may (or may not) guarantee that it has at most one
-        entry per (package name, version) pair.
-
-| | Cabal | GHC |
-|---|---|---|
-| Isomorphic | free-text fields [from `String` to `ShortText`](https://github.com/haskell/cabal/commit/bd2d0b2391d5156f93b36b677819e929a0b04ffd) (2019); [`UnitId` made abstract](https://github.com/haskell/cabal/commit/579fd676a6f066775dcce9427c8463d0dbae101f) (2016) | fields [from `String` to `ShortText`](https://gitlab.haskell.org/ghc/ghc/-/commit/7fdcce6d4d13a10a1b2336c1d40482c64dba664d) (2020) and [renamed](https://gitlab.haskell.org/ghc/ghc/-/commit/10a2ba90aa6a788677104cc43318c66f46e2e2b0) (2020) |
-| Stuff added | Backpack's indefinite and instantiated units: [`indefinite` and `instantiated-with`](https://github.com/haskell/cabal/commit/3de0e4c43d17a78a9ef261f11619e8cdbb549f85) (2016) | the same units, with [recursive unit ids](https://gitlab.haskell.org/ghc/ghc/-/commit/00b530d5402aaa37e4085ecdcae0ae54454736c1) (8.2) |
-| Stuff removed | none | none |
-| Structure added | [`extra-ghci-libraries`](https://github.com/haskell/cabal/commit/b0593259ad4df9eacbe92f8cff6c2158776cf068) (2006), [`synopsis`](https://github.com/haskell/cabal/commit/0cfef5e21242e89a08747e721b0f584f0e0da450) (2011), [`trusted`](https://github.com/haskell/cabal/commit/31fce20bf6a0191e26e640d1c464deea00c8ac4d) (2011), [`data-dir`](https://github.com/haskell/cabal/commit/7fa8f88413c10af130029d959595c54b959da52c) (2014), [`abi`](https://github.com/haskell/cabal/commit/b083151f2a01ad7245f21502fd20f21189ab7665) (2015), [`dynamic-library-dirs`](https://github.com/haskell/cabal/commit/d2da65587b153df69bb9cdb6aeccc46f2b52fba8) (2016), [`abi-depends`](https://github.com/haskell/cabal/commit/b45332b254b523c568861cf1f48185d8b305a385) (2016; its values are pairs), [`package-name` and `lib-name`](https://github.com/haskell/cabal/commit/14b7cf16fe75de60dbbd16e0cded79c58b554dfd) (2017), [`cxx-options`](https://github.com/haskell/cabal/commit/23d8dcd3a709ef163bf917443ac47092a1ec79a6) (2018), [`visibility`](https://github.com/haskell/cabal/commit/9f2867c2123efb4255c6ebf67ac5ea6f346719a9) (2018), [`library-dirs-static` and `extra-libraries-static`](https://github.com/haskell/cabal/commit/bf32602db5770a312fe632b997ff9b7c7e4d0329) (2019), [`bytecode-library-dirs`](https://github.com/haskell/cabal/commit/11e3a109c9f9fb3ff99576e7a87dc1c6b8fb66be) (2025). | [`abi-depends`](https://gitlab.haskell.org/ghc/ghc/-/commit/ee4e1654c31b9c6f6ad9b19ece25f040bbbcbd72) and [`dynamic-library-dirs`](https://gitlab.haskell.org/ghc/ghc/-/commit/f41a8a369796985a75dd618b969292e1e7033112) (8.2); [bytecode library directories](https://gitlab.haskell.org/ghc/ghc/-/commit/8f9ae3397dbcbb4b0bd7a574ffc6b1fbaa137b6c) and [static library fields](https://gitlab.haskell.org/ghc/ghc/-/commit/1ac1a54108cc20a55acfb3ff722bc10593ab965b) (10.0) |
-| Structure removed | `hugs-options`, no longer in the type but [still accepted by the parser](https://github.com/haskell/cabal/blob/8d1f5a33662be0db0654061fb53fb00e3f4417e0/Cabal-syntax/src/Distribution/Types/InstalledPackageInfo/FieldGrammar.hs#L81) | none |
-| Property added | module names [typed as `ModuleName`](https://github.com/haskell/cabal/commit/fa5be93f1457e8b4addd9eba8be77bdaccf396fc) (2015) | none |
-| Property removed | Every item of `depends` is a package name and version: [`id` added, and `depends` changed from package ids to installed package ids](https://github.com/haskell/cabal/commit/b1d6a488a8ed68d84c6967f6e4ff733f66827e34) (2009).<br>Every item of `exposed-modules` is a plain module name: entries [gained re-export targets](https://github.com/haskell/cabal/commit/1f8a0a20c7a010b50fbafc0effde9bcd663d8716) (2014). | At most one entry per package name and version: [`ghc-pkg --enable-multi-instance`](https://gitlab.haskell.org/ghc/ghc/-/commit/dd3a7245d4d557b9e19bfa53b0fb2733c6fd4f88) (7.10) |
-| Meaning changed | How a package is identified: package keys, component ids and unit ids, [2014](https://github.com/haskell/cabal/commit/41610a0b5ae80067a836d8dd0f6640f320aaf1d9), [2015](https://github.com/haskell/cabal/commit/b083151f2a01ad7245f21502fd20f21189ab7665), [2016](https://github.com/haskell/cabal/commit/ef41f44e060ba4a8333d99c7b4c8fa741c4b8fab).<br>`license` [became an SPDX expression](https://github.com/haskell/cabal/commit/ffbfafd6a0b5ee2558914bb792a9b6e5baf0aaba) or a legacy license name (2017) | Package keys [replaced by unit ids](https://gitlab.haskell.org/ghc/ghc/-/commit/b92a51f5e235fc22a9ae0d76735b50f095665fb7) (8.0) |
-
-Almost all changes were non-breaking in principle:
-
-  - Isomorphisms and new properties needn't alter the format.  
-    (Not true today, as `ghc-pkg` derives the format from a Haskell type.)
-  - Added and removed fields leave older readers seeing what they saw before.  
-    The textual format handles these with ease.
-  - Backpack's addition of indefinite and instantiated units left ordinary units
-    unchanged.
-
-As for the breaking changes:
-
-  - In 2009, `depends` kept its name while its contents changed.  
-    In 2014, re-exported modules were moved into `exposed-modules`.  
-    In both cases, the new information should have gone in a new field, which
-    would have avoided breakage.
-
-  - From 2014, package databases began allowing several entries per
-    (package name, version) pair.  
-    Between 2014 and 2016, the move to unit ids fundamentally changed how
-    packages are identified. [GHC 8.0's release notes](https://gitlab.haskell.org/ghc/ghc/-/blob/4986837f8168cacf95c24fecc84d7b36c47f3c11/docs/users_guide/8.0.1-notes.rst#L12-19)
-    documented that this required a new Cabal version to be used.  
-
-  - In 2017, `license` started to be used for SPDX license expressions alongside
-    legacy license names. The two overlap; for example Cabal reads the legacy
-    `MIT` license as if it were the SPDX `MIT` license. In theory this should
-    have become a new field as well, although this is more of a technicality.
-
-The textual format never properly accounted for these breakages: at best, an
-older reader got a warning (and not even that for the `depends` (2009) change), but
-then carried on and misread. Of course, no format can make an older reader
-understand a genuinely new concept, but we can at least stop a reader before it
-blunders on.
-
-### Requirements for unit descriptions
-
-  - A reader can tell when a unit description relies on something it does not
-    understand, so that it knows not to proceed.
-
-  - Adding a new field (however its values are represented) needs a release only
-    of the tool that wants this field. No coordination required between e.g. GHC
-    and Cabal.
-
-  - Internal details about how any particular tool represents unit descriptions
-    must not require changes to the format.
+As for the unit descriptions themselves, we keep the existing textual format:
+it is what every tool already reads and writes, sometimes by hand. Its main
+drawback is the cost of parsing, which matters much less once a tool parses a
+unit description once and keeps the result, instead of parsing all of them each
+time it runs.
 
 ## Proposal
 
@@ -488,10 +383,14 @@ database.
 
 ### Unit descriptions
 
-  - unit descriptions keep the existing textual format; its syntax is
-    specified once, as a general syntax for records, so that it can serve for
-    other kinds of records later on
-  - registry, must-understand fields, etc
+A unit description file contains what `hc-pkg register` accepts and
+`hc-pkg describe` prints, which the specification already requires to be the
+same syntax.
+
+A reader ignores the fields it does not know, so a new field must be safe to
+ignore. Adding a field that cannot safely be ignored is a breaking change:
+older tools (e.g. earlier versions of `cabal-install`) cannot be used with a
+compiler that relies on that field.
 
 ## Impact
 
