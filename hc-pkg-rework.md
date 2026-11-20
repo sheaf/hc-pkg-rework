@@ -2,7 +2,9 @@
 
 ## Summary
 
-TODO: text from Duncan.
+TODO: to be written. The short of it is that we specify a directory layout for
+package databases that tools can rely on. It's basically the layout GHC implements
+today except that each unit is in its own directory instead of being a single file.
 
 ## What the Cabal specification says
 
