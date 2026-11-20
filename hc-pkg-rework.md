@@ -609,10 +609,9 @@ it is to adapt to the change); that's summarised in a separate table below.
       - Fast queries, limited only by the cost of invoking `hc-pkg`.
       - Tools don't need to build their own caches, so avoid paying
         a startup cost.
-
       - `hc-pkg` can answer queries across a whole stack of package databases,
-        so tools do not need to reimplement the notion of package database
-        stacks.
+        so tools do not need to reimplement how the compiler combines package
+        databases.
 
     - **Cons**
 
@@ -633,8 +632,14 @@ it is to adapt to the change); that's summarised in a separate table below.
 
       - Requires every compiler and every tool to agree on a single
         binary format going into the future.
-      - Supporting several processes writing at the same time takes a great
-        deal of machinery (as in Delta Lake, Iceberg or Lance).
+      - Supporting concurrent writers comes at a price:
+
+          - A columnar file format such as Arrow needs a great deal of machinery
+            on top of it (as in Delta Lake, Iceberg, or Lance).
+          - A database engine such as SQLite handles that well, but is a heavy
+            dependency for Cabal and `ghc-pkg` to take on. Moreover, SQLite
+            does not provide determinism (the contents of a SQLite database
+            depend on the order in which rows were inserted).
 
 | Alternative | Cost for `Cabal`, `ghc-pkg` | Cost for external tools to work | Cost for external tools to benefit |
 |-------------|-----------------------------|---------------------------------|------------------------------------|
