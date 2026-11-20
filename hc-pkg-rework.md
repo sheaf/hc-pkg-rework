@@ -5,6 +5,7 @@
 TODO: to be written. The short of it is that we specify a directory layout for
 package databases that tools can rely on. It's basically the layout GHC implements
 today except that each unit is in its own directory instead of being a single file.
+See [§ Alternatives](#alternatives) for rejected designs.
 
 ## What the Cabal specification says
 
@@ -546,9 +547,98 @@ perform a full filesystem scan.
 
 ## Alternatives
 
-- extend `hc-pkg` with selective queries, optionally with a binary wire format
-- a shared binary on-disk format (e.g. Apache Arrow, SQLite)
-- a binary encoding (e.g. CBOR) for individual unit descriptions
+Here are some alternatives we considered. The bullet points below do not
+mention the cost to external tools (e.g. whether they break and how expensive
+it is to adapt to the change); that's summarised in a separate table below.
+
+  - **Status quo**, but improve `ghc-pkg recache` and Cabal's parser for unit
+    descriptions (which this proposal relies on anyway).
+
+    - **Pros**
+
+      - No change to the specification, nor to the layout of package
+        databases.
+      - Writes become cheap, as `recache` only processes the unit descriptions
+        that have changed (see [§ Writes](#writes)).
+      - Reads become faster (by a constant factor).
+
+    - **Cons**
+
+      - Reads still go through `ghc-pkg dump`, at a cost which grows with the
+        size of the package database, and which is paid each time a tool runs.
+      - Tools still have no means of keeping their own view of a package
+        database, as they cannot tell what has changed in it.
+
+  - The proposal, but with **GHC's current layout**.
+
+    - **Pros**
+
+      - Tools gain direct access to unit descriptions with the benefits
+        already outlined in the current proposal.
+
+    - **Cons**
+
+      - Unit descriptions stay apart from build products, with the drawbacks
+        described in [§ Resolving the asymmetry](#resolving-the-asymmetry).
+      - No room to record more about a unit later on, as would be needed for
+        e.g. [§ Builds](#builds).
+
+  - The proposal, but with a **binary encoding for individual unit descriptions** (e.g. CBOR).
+
+    - **Pros**
+
+      - Faster to decode individual unit descriptions, and easier to only
+        read the fields that are needed while skipping the rest.
+
+    - **Cons**
+
+      - Two formats co-exist, as the textual interface to `hc-pkg` would be
+        preserved to avoid breaking existing tools.
+
+  - **Extend `hc-pkg` with selective queries**, optionally with a binary wire
+    format.
+
+    - **Pros**
+
+      - Fast queries (e.g. the Cabal configure query with 16k additional units
+        could take 2ms instead of the proposal's 14ms).
+      - Tools don't need to build their own caches, so avoid paying
+        a startup cost.
+      - The package database format remains fully private to the compiler,
+        as the original Cabal specification intended.
+
+    - **Cons**
+
+      - One process invocation per query.
+      - Requires predicting which queries tools will want; every new kind
+        of query needs a change to every compiler's `hc-pkg` (see
+        [§ Resolving the asymmetry](#resolving-the-asymmetry)).
+
+  - **A shared binary database format** (e.g. Apache Arrow, SQLite) that every
+    tool reads directly.
+
+    - **Pros**
+
+      - Very fast queries (e.g. the Cabal configure query with 16k additional
+        units could take 400µs instead of the proposal's 14ms).
+
+    - **Cons**
+
+      - Requires every compiler and every tool to agree on a single
+        binary format going into the future.
+      - Supporting several processes writing at the same time takes a great
+        deal of machinery (as in Delta Lake, Iceberg or Lance).
+
+| Alternative | Cost for `Cabal`, `ghc-pkg` | Cost for external tools to work | Cost for external tools to benefit |
+|-------------|-----------------------------|---------------------------------|------------------------------------|
+| Just improve `ghc-pkg recache` and Cabal's parser | `ghc-pkg` makes `recache` incremental. Cabal gets a faster parser for unit descriptions. | None. | None. |
+| Proposal, but with GHC's current layout | The above, and Cabal reads unit descriptions directly. | None. | Read `<unit-id>.conf` files directly. |
+| Proposal    | The above, and Cabal writes the new layout, and `ghc-pkg` handles the new layout and `${unitroot}`, converting `<unit-id>.conf` files during the transition. | Tools that write `<unit-id>.conf` files directly (nix, Bazel) must write the new layout once the transitional conversion is removed. None for tools that use `hc-pkg register` (Buck2). | Read `<unit-id>/unit.conf` files directly. |
+| Proposal, but with binary unit descriptions | The above, plus an implementation of the binary encoding (a new boot library), which `ghc-pkg` then uses to convert to and from the textual format. | As above, and tools that write unit descriptions by hand must also go through `hc-pkg register` or implement the encoding themselves. | As above, plus an implementation of the binary encoding. |
+| `hc-pkg` providing selective queries textually | Cabal uses the new queries. `ghc-pkg` implements them, and changes how it stores package databases so that it can answer them cheaply. | None. | Use the new queries. |
+| `hc-pkg` providing selective queries via binary | As above, plus an implementation of the binary wire format (a new boot library). | None. | Use the new queries, with an implementation of the binary wire format. |
+| Common binary database format | Both rely on a new boot library that implements the format and queries on it. `ghc-pkg` creates the database and keeps it up to date. | None. | Use an implementation of the format, in their own language. |
+
 
 ## Extensions
 
