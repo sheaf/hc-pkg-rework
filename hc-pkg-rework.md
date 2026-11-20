@@ -333,7 +333,7 @@ description alongside its build products, then:
 A directory also leaves room for more to be recorded about a unit after it has
 been installed, by adding to its directory, without replacing its unit
 description: for example, that the unit has since been built with profiling
-as well.
+as well (see [§ Builds](#builds)).
 
 This settles where unit descriptions are stored, but not their exact contents.
 Once tools read unit descriptions directly, with no `hc-pkg` in between, two
@@ -670,3 +670,9 @@ tools would then select which build of each unit to use, for example:
   - profiled dependencies, to link a profiled program;
   - vanilla/dynamic/bytecode dependencies (as appropriate), to run a Template
     Haskell splice.
+
+The layout proposed here deliberately takes this into account: as each unit has
+a directory of its own, it allows a build to be recorded by adding to that
+directory, with its own description and build products, leaving untouched the
+unit description and any builds already there.
+
