@@ -343,6 +343,9 @@ time it runs.
 
 TODO: flesh this out.
 
+This proposal is only concerned with individual package databases; it does not
+specify the notion of package database stacks.
+
 ### Package database layout
 
 `<pkgDbRoot>/<unit-id>/unit.conf`
@@ -364,7 +367,8 @@ database.
     unit is rebuilt, or by `hc-pkg expose`/`hide`)
   - `hc-pkg recache` brings the compiler's own cache up to date by processing
     only what has changed, and marks the package database as changed, so that
-    one stat answers "anything changed?"
+    one stat answers "anything changed?". For GHC, the mark is the modification
+    time of `package.cache`, which `recache` rewrites.
   - readers: a listing gives the units that were added or removed; the
     modification time of a unit description tells whether it was replaced
   - registering a unit is complete once `hc-pkg recache` has run. If a writer
