@@ -604,12 +604,12 @@ it is to adapt to the change); that's summarised in a separate table below.
 
     - **Pros**
 
-      - Fast queries (e.g. the Cabal configure query with 16k additional units
-        could take 2ms instead of the proposal's 14ms).
-      - Tools don't need to build their own caches, so avoid paying
-        a startup cost.
       - The package database format remains fully private to the compiler,
         as the original Cabal specification intended.
+      - Fast queries, limited only by the cost of invoking `hc-pkg`.
+      - Tools don't need to build their own caches, so avoid paying
+        a startup cost.
+
       - `hc-pkg` can answer queries across a whole stack of package databases,
         so tools do not need to reimplement the notion of package database
         stacks.
