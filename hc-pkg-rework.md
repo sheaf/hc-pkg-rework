@@ -610,6 +610,9 @@ it is to adapt to the change); that's summarised in a separate table below.
         a startup cost.
       - The package database format remains fully private to the compiler,
         as the original Cabal specification intended.
+      - `hc-pkg` can answer queries across a whole stack of package databases,
+        so tools do not need to reimplement the notion of package database
+        stacks.
 
     - **Cons**
 
