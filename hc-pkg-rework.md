@@ -545,11 +545,103 @@ database.
     small change: write the new layout, or use `ghc-pkg register`.
     TODO: verify.
 
-## Benchmarks of the proposed approach
+## Benchmark results
 
-TODO: cold cache build at 1k...16k units; warm refresh (stat root, list,
-stat records) on Linux and Windows; Cabal configure reading its closure by
-unit id; one registration with incremental recache.
+We measured the ideas outlined in this proposal on the same package databases,
+with the same GHC, Cabal and units being queried as in
+[§ Benchmarks: package database reads & writes](#benchmarks-package-database-reads--writes).
+Package databases were converted to the proposed layout, with every unit
+description moved unchanged to `<unit-id>/unit.conf`. The prototype contained
+the following work:
+
+  - **`hc-pkg recache`**, implemented as the proposal describes. It stats
+    every `unit.conf`, comparing their modification times with those it
+    recorded in its own section of `package.cache`, and parses (with `Cabal`'s
+    parser) only the unit descriptions that are new or changed.  
+    It then writes GHC's section of `package.cache` in GHC's existing format.  
+    GHC itself is unmodified.
+  - **Cabal configure**: Cabal's existing parser reads the unit descriptions of
+    the dependency closure, directly from the file system by unit id lookup.
+  - **`cabal-install`'s view** we implemented as a single file per package
+    database, containing:
+      - for each unit, only the fields that are needed for the queries,
+      - an index of the units by unit id (recording modification times),
+      - an index of the units by package name,
+      - the stamp of `package.cache` when the view was made, so that a single
+        `stat` can be used to check staleness.
+    For building or updating the view, we used `Cabal`'s parser but also a much
+    faster plain-syntax parser that skips fields it doesn't need (by looking at
+    line starts) and keeps the fields it wants as slices of the input.
+
+### Reads
+
+The main issue with the status quo is that lookups require loading the whole
+database, and this work is repeated due to lack of incrementality.
+
+The proposal addresses this by allowing tools to directly browse the package
+database (giving `Cabal` the ability to look up by unit id directly), and by
+providing proper incrementality so that tools can update their own views of the
+database while only paying for the full parse once.
+
+| Additional units                                      |  1,000 |  2,000 |  4,000 |  8,000 | 16,000 |
+|-------------------------------------------------------|--------|--------|--------|--------|--------|
+| **Today**                                             |        |        |        |        |        |
+| Cabal configure pkg-db reads                          | 750 ms | 1.46 s | 2.93 s | 5.47 s | 10.6 s |
+| GHC start-up pkg-db reads                             | 4.2 ms |  12 ms |  28 ms |  58 ms | 127 ms |
+| **Proposal**: `cabal-install`                         |        |        |        |        |        |
+| View from scratch (Cabal's parser)                    | 746 ms | 1.22 s | 2.60 s | 5.15 s | 10.6 s |
+| View from scratch (plain-syntax reader)               | 6.9 ms | 16 ms  | 32 ms  | 76 ms  | 142 ms |
+| Refresh view, nothing changed     	                  | 15 µs  |  12 µs |  10 µs |  14 µs |  11 µs |
+| Refresh view, one new unit   	                        | 2.5 ms | 5.6 ms |12.9 ms |25.6 ms |  55 ms |
+
+We see that `cabal-install` can create its view from scratch from textual unit
+descriptions in about the same time as it takes GHC today to read its binary
+cache, as long as we use an appropriate parser.  
+The more important part is that we no longer need to pay this cost for every
+startup, as `cabal-install` would have its own cache that it could cheaply keep
+up to date.
+
+| Additional units                                      |  1,000 |  2,000 |  4,000 |  8,000 | 16,000 |
+|-------------------------------------------------------|--------|--------|--------|--------|--------|
+| **Today**                                             |        |        |        |        |        |
+| Cabal configure pkg-db reads                          | 750 ms | 1.46 s | 2.93 s | 5.47 s | 10.6 s |
+| **Proposal**                                          |        |        |        |        |        |
+| Cabal configure query                                 |  15 ms |  16 ms |  13 ms |  14 ms |  14 ms |
+| `cabal-install`: are the plan's units installed?      |  16 µs |  13 µs |  15 µs |  16 µs |  17 µs |
+| `cabal-install`: solver query	                        |  76 µs |  90 µs |  73 µs |  76 µs |  79 µs |
+
+The last two rows include the time to open the views (one for each package
+database involved) by memory mapping them; queries read off just what they need.
+
+The upshot is that, with the proposal, queries no longer depend on the size of
+the package database.
+
+### Writes
+
+Today, writes are slow because `ghc-pkg` needs to regenerate `package.cache`;
+with `recache` it is regenerated from scratch by re-parsing every `.conf` file.
+This is unnecessary: `ghc-pkg` could instead keep, in its own section of
+`package.cache`, the modification time of each unit description it has processed,
+and re-parse only those that are new or changed. This needs no change to the
+layout or to the specification, so `ghc-pkg` could do it today. The numbers
+below reflect that.
+
+| Additional units                                       |  1,000 |  2,000 |  4,000 |  8,000 | 16,000 |
+|--------------------------------------------------------|--------|--------|--------|--------|--------|
+| **Today**                                              |        |        |        |        |        |
+| `ghc-pkg register`                                     | 180 ms | 381 ms | 741 ms | 1.52 s | 2.76 s |
+| write `.conf` file and call `ghc-pkg recache`          | 646 ms | 1.27 s | 2.45 s | 5.16 s | 10.8 s |
+| **With incrementality**                                |        |        |        |        |        |
+| `hc-pkg recache`, nothing changed                  	   | 5.4 ms | 9.2 ms | 15 ms  | 29 ms  | 49 ms  |
+| Write `<unit-id>/unit.conf` and call `hc-pkg recache`  | 10 ms  | 15 ms  | 26 ms  | 49 ms  | 95 ms  |
+| Unregister one unit                                    | 7.7 ms | 14 ms  | 23 ms  | 51 ms  | 86 ms  |
+
+What's important is that the proposal's write protocol (write the unit
+description, rename it into place, call `hc-pkg recache`) is the one in use
+today, so it does not stand in the way of this improvement.
+
+Note that `hc-pkg recache` could be further improved to avoid needing to
+perform a full filesystem scan.
 
 ## Alternatives
 
