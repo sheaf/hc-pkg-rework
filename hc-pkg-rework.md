@@ -435,14 +435,19 @@ scratch: this is what makes registration cheap in large package databases (see
 We measured the ideas outlined in this proposal on the same package databases,
 with the same GHC, Cabal and units being queried as in
 [§ Benchmarks: package database reads & writes](#benchmarks-package-database-reads--writes).
-Package databases were converted to the proposed layout, with every unit
-description moved unchanged to `<unit-id>/unit.conf`. The prototype contained
-the following work:
 
-  - **`hc-pkg recache`**, implemented as the proposal describes. It stats
-    every `unit.conf`, comparing their modification times with those it
-    recorded in its own section of `package.cache`, and parses (with `Cabal`'s
-    parser) only the unit descriptions that are new or changed.  
+TODO: re-measure. The old numbers:
+  - used a directory layout (`<unit-id>/unit.conf`)
+  - detected changes by modification time alone
+  - relied on `package.cache`'s modification time.
+
+The prototype contained the following work:
+
+  - **`hc-pkg recache`**, implemented as the proposal describes. It lists the
+    package database, compares the identity and change time of every
+    `<unit-id>.conf` file with those it recorded in its own section of
+    `package.cache`, and parses (with `Cabal`'s parser) only the unit
+    descriptions that are new or changed.  
     It then writes GHC's section of `package.cache` in GHC's existing format.  
     GHC itself is unmodified.
   - **Cabal configure**: Cabal's existing parser reads the unit descriptions of
@@ -450,10 +455,11 @@ the following work:
   - **`cabal-install`'s view** we implemented as a single file per package
     database, containing:
       - for each unit, only the fields that are needed for the queries,
-      - an index of the units by unit id (recording modification times),
+      - an index of the units by unit id (recording the identity and change
+        time of each unit description file),
       - an index of the units by package name,
-      - the stamp of `package.cache` when the view was made, so that a single
-        `stat` can be used to check staleness.
+      - the modification time of the package database directory when the view
+        was made, so that a single `stat` can be used to check staleness.
     For building or updating the view, we used `Cabal`'s parser but also a much
     faster plain-syntax parser that skips fields it doesn't need (by looking at
     line starts) and keeps the fields it wants as slices of the input.
@@ -506,10 +512,10 @@ the package database.
 Today, writes are slow because `ghc-pkg` needs to regenerate `package.cache`;
 with `recache` it is regenerated from scratch by re-parsing every `.conf` file.
 This is unnecessary: `ghc-pkg` could instead keep, in its own section of
-`package.cache`, the modification time of each unit description it has processed,
-and re-parse only those that are new or changed. This needs no change to the
-layout or to the specification, so `ghc-pkg` could do it today. The numbers
-below reflect that.
+`package.cache`, the identity and change time of each unit description file it
+has processed, and re-parse only those that are new or changed. This needs no
+change to the layout or to the specification, so `ghc-pkg` could do it today.
+The numbers below reflect that.
 
 | Additional units                                       |  1,000 |  2,000 |  4,000 |  8,000 | 16,000 |
 |--------------------------------------------------------|--------|--------|--------|--------|--------|
@@ -518,12 +524,12 @@ below reflect that.
 | write `.conf` file and call `ghc-pkg recache`          | 646 ms | 1.27 s | 2.45 s | 5.16 s | 10.8 s |
 | **With incrementality**                                |        |        |        |        |        |
 | `hc-pkg recache`, nothing changed                  	   | 5.4 ms | 9.2 ms | 15 ms  | 29 ms  | 49 ms  |
-| Write `<unit-id>/unit.conf` and call `hc-pkg recache`  | 10 ms  | 15 ms  | 26 ms  | 49 ms  | 95 ms  |
+| Write `<unit-id>.conf` and call `hc-pkg recache`       | 10 ms  | 15 ms  | 26 ms  | 49 ms  | 95 ms  |
 | Unregister one unit                                    | 7.7 ms | 14 ms  | 23 ms  | 51 ms  | 86 ms  |
 
-What's important is that the proposal's write protocol (write the unit
-description, rename it into place, call `hc-pkg recache`) is the one in use
-today, so it does not stand in the way of this improvement.
+The write protocol itself (write the unit description, rename it into place,
+call `hc-pkg recache`) is unchanged from today's; only `hc-pkg recache`
+changes.
 
 Note that `hc-pkg recache` could be further improved to avoid needing to
 perform a full filesystem scan.
