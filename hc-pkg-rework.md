@@ -2,10 +2,8 @@
 
 ## Summary
 
-TODO: to be written. The short of it is that we specify a directory layout for
-package databases that tools can rely on. It's basically the layout GHC implements
-today except that each unit is in its own directory instead of being a single file.
-See [§ Alternatives](#alternatives) for rejected designs.
+TODO: just write today's common practice into the spec, which allows readers
+to depend on the layout for their own benefits.
 
 ## What the Cabal specification says
 
@@ -23,16 +21,12 @@ lays out the interface between Cabal and a Haskell compiler `hc`:
     some implementation-specific way; how it does so is not constrained by the
     Cabal."
 
-The specification has fallen behind practice: `dump` and `recache`, two
-`ghc-pkg` commands that build tools have long depended on, are not part of it.
+The specification has fallen behind practice. In particular, `dump` and `recache`,
+two `ghc-pkg` commands that build tools have long depended on, are not part of it.
 
-## The asymmetry
+## Where build products live
 
-The Cabal specification makes the on-disk storage of package databases a matter
-private to each Haskell compiler. This results in a significant asymmetry: the
-compiler can read its own package database as it likes, while all other tools
-that wish to interact with the package database are forced to do so via a
-separate `hc-pkg` process, and its associated textual format.
+## Current practice
 
 ### GHC's package database format
 
@@ -183,6 +177,10 @@ elsewhere. This is so even in the `cabal-install` store, which gives each unit
 a directory for its build products, but keeps unit descriptions in a separate
 package database.
 
+### What other tools do
+
+## Motivation
+
 ### Benchmarks: package database reads & writes
 
 We measured how much work (time/allocation) is spent reading off information
@@ -324,85 +322,75 @@ from scratch. Other tools bring their views up to date when they next run,
 or straight away when they are the ones registering the unit. What's important
 is to make such synchronisation cheap.
 
-As for installed units, the unit description and the build products belong
-together. If an installed unit is a single directory, which holds its unit
-description alongside its build products, then:
-
-  - A unit description and its build products appear together, when the
-    directory is moved into place. Neither is ever present without the other.
-  - Processes installing the same unit at the same time need no coordination:
-    one of them wins.
-  - Removing a unit is deleting its directory.
-  - A unit is self-contained: it can be copied or moved as a whole.
-
-A directory also leaves room for more to be recorded about a unit after it has
-been installed, by adding to its directory, without replacing its unit
-description: for example, that the unit has since been built with profiling
-as well (see [§ Builds](#builds)).
-
-As for the unit descriptions themselves, we keep the existing textual format:
-it is what every tool already reads and writes, sometimes by hand. Its main
-drawback is the cost of parsing, which matters much less once a tool parses a
-unit description once and keeps the result, instead of parsing all of them each
-time it runs.
-
 ## Proposal
 
-TODO: flesh this out.
+A package database is specific to a given Haskell compiler. It is specified
+as follows:
 
-This proposal is only concerned with individual package databases; it does not
-specify the notion of package database stacks.
+  - A **unit id** is a textual identifier for a unit, containing only
+    alphanumeric characters and `.`, `_`, `+`, `-`.
 
-### Package database layout
+  - A **unit description** is a collection of field/value pairs describing a
+    unit. It contains only one required field: `id`, its unit id.
 
-`<pkgDbRoot>/<unit-id>/unit.conf`
+    A unit description is represented on disk as a file `<unit-id>.conf`, where:
 
-The unit description keeps the `.conf` extension, as its contents are in the
-same format as today's `<unit-id>.conf` files.
+      - The value of the `id` field in `<unit-id>.conf` is exactly `<unit-id>`.
+      - The field/value pairs of a unit description are stored textually, in
+        the syntax used by `hc-pkg register` and `hc-pkg describe`.
 
-Paths in a unit description may start with `${unitroot}`, which stands for the
-directory that contains the unit description (as `${pcfiledir}` does in
-`pkg-config`). This is what allows a unit to be copied or moved as a whole.
-`${pkgroot}` keeps its current meaning: the directory that contains the package
-database.
+  - A **package database** is a collection of unit descriptions, keyed by unit
+    id.
 
-### Writes and change detection
+    A package database is represented on disk as a directory. Its unit
+    descriptions are the `<unit-id>.conf` files at its root.
 
-  - writers: write-to-temp and rename, remove by unlink; then call
-    `hc-pkg recache`. An existing unit description is never edited in place,
-    but it can be replaced by a new one in the same way (e.g. when an in-place
-    unit is rebuilt, or by `hc-pkg expose`/`hide`)
-  - `hc-pkg recache` brings the compiler's own cache up to date by processing
-    only what has changed, and marks the package database as changed, so that
-    one stat answers "anything changed?". For GHC, the mark is the modification
-    time of `package.cache`, which `recache` rewrites.
-  - readers: a listing gives the units that were added or removed; the
-    modification time of a unit description tells whether it was replaced
-  - registering a unit is complete once `hc-pkg recache` has run. If a writer
-    is interrupted before calling it, the unit is present but the compiler
-    does not know about it yet; the next `hc-pkg recache`, by any tool, repairs
-    this. `recache` is cheap and can be repeated safely.
-  - existing writers: a `<unit-id>.conf` file placed directly in a package
-    database, as existing tools do, is a request to register that unit.
-    `hc-pkg recache` moves it to `<unit-id>/unit.conf` (replacing any unit
-    description already there) and prints a deprecation warning. If it cannot
-    do so, it fails with an error; it never ignores such a file. After
-    `recache`, a package database only contains unit directories, and tools
-    that read it directly can disregard any `<unit-id>.conf` file they come
-    across, as that unit is not registered yet. This is a transitional
-    mechanism, to be removed in a later release.
-    TODO: test with released `cabal-install`, nix and Bazel.
+  - A **package database stack** is an ordered list of package databases. A unit
+    description in a later database shadows one with the same unit id in an
+    earlier database.
+    
+    TODO: default stack, and which database `hc-pkg` writes to by default.
 
-### Unit descriptions
+Operations on package databases are specified as follows:
 
-A unit description file contains what `hc-pkg register` accepts and
-`hc-pkg describe` prints, which the specification already requires to be the
-same syntax.
+  - A package database changes only by the following operations, each of
+    which is atomic:
 
-A reader ignores the fields it does not know, so a new field must be safe to
-ignore. Adding a field that cannot safely be ignored is a breaking change:
-older tools (e.g. earlier versions of `cabal-install`) cannot be used with a
-compiler that relies on that field.
+      - **adding** a unit description,
+      - **replacing** a unit description, as a whole, with one that has the
+        same unit id,
+      - **removing** a unit description.
+
+    Adding and replacing are performed by atomically placing a
+    `<unit-id>.conf` file, or by `hc-pkg register`/`hc-pkg update`.
+    Removing is performed by `hc-pkg unregister`.
+
+  - Writes to a package database stack write to the last package database in
+    the stack (the "top" package database).
+
+  - The compiler sees a consistent view as given by the last completed
+    `hc-pkg register`, `hc-pkg update`, `hc-pkg unregister` or
+    `hc-pkg recache` operation. These commands can be run at any time, by any
+    tool, concurrently. `hc-pkg recache` is idempotent.
+
+TODO
+
+  - `${pkgroot}`
+  - `hc-pkg` interface for saying where a DB is on disk
+
+### What follows
+
+Writers can add or replace a unit description by renaming a `<unit-id>.conf`
+file into place from the same filesystem, and then calling `hc-pkg recache` to
+make the unit visible to the compiler. If a writer is interrupted before calling
+`hc-pkg recache`, the unit is in the package database but not yet visible to the
+compiler; any tool may call `hc-pkg recache` to bring the compiler's view up to
+date.
+
+Readers can read `<unit-id>.conf` files directly. Since files are only ever
+added, replaced or removed as a whole, a reader can tell **whether** anything
+changed from the modification time of the database directory, and **what**
+changed from the identity and change time of each file.
 
 ## Impact
 
@@ -579,20 +567,6 @@ it is to adapt to the change); that's summarised in a separate table below.
         size of the package database, and which is paid each time a tool runs.
       - Tools still have no means of keeping their own view of a package
         database, as they cannot tell what has changed in it.
-
-  - The proposal, but with **GHC's current layout**.
-
-    - **Pros**
-
-      - Tools gain direct access to unit descriptions with the benefits
-        already outlined in the current proposal.
-
-    - **Cons**
-
-      - Unit descriptions stay apart from build products, with the drawbacks
-        described in [§ Resolving the asymmetry](#resolving-the-asymmetry).
-      - No room to record more about a unit later on, as would be needed for
-        e.g. [§ Builds](#builds).
 
   - The proposal, but with a **binary encoding for individual unit descriptions** (e.g. CBOR).
 
