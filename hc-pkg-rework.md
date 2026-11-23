@@ -427,8 +427,7 @@ in [§ Proposal](#proposal). For `ghc-pkg`, most of them already hold:
 Independently of the specification, `ghc-pkg` should bring `package.cache` up
 to date in `recache`, `register`, `update` and `unregister` by processing only
 the unit descriptions that have changed, instead of regenerating it from
-scratch: this is what makes registration cheap in large package databases (see
-[§ Writes](#writes)).
+scratch: this is what makes registration cheap in large package databases.
 
 ## Benchmark results
 
@@ -548,7 +547,7 @@ it is to adapt to the change); that's summarised in a separate table below.
       - No change to the specification, nor to the layout of package
         databases.
       - Writes become cheap, as `recache` only processes the unit descriptions
-        that have changed (see [§ Writes](#writes)).
+        that have changed.
       - Reads become faster (by a constant factor).
 
     - **Cons**
@@ -557,6 +556,26 @@ it is to adapt to the change); that's summarised in a separate table below.
         size of the package database, and which is paid each time a tool runs.
       - Tools still have no means of keeping their own view of a package
         database, as they cannot tell what has changed in it.
+
+  - **One directory per unit**: place unit descriptions in `<db>/<unit-id>/unit.conf`,
+    and insist that the unit's build products appear alongside in that folder.
+    (A new variable such as `${unitroot}` would be allowed in unit descriptions.)
+
+    - **Pros**
+
+      - Possible to install a unit description together with the build products
+        it refers to in a single atomic step.
+      - Units become self contained and can be relocated individually.
+
+    - **Cons**
+
+      - Build products can only stay where installers put them (read-only
+        system directories, nix store paths, build trees for in-place units) if
+        a unit's directory may be a symlink, but at that point we're not really
+        any better off than individual `<unit-id>.conf` files.
+      - Replacing or removing a unit is no longer atomic: a directory cannot
+        be renamed over a non-empty one or deleted atomically, and on Windows
+        it cannot be renamed while its files are in use.
 
   - The proposal, but with a **binary encoding for individual unit descriptions** (e.g. CBOR).
 
@@ -588,8 +607,7 @@ it is to adapt to the change); that's summarised in a separate table below.
 
       - One process invocation per query.
       - Requires predicting which queries tools will want; every new kind
-        of query needs a change to every compiler's `hc-pkg` (see
-        [§ Letting tools keep their own view](#letting-tools-keep-their-own-view)).
+        of query needs a change to every compiler's `hc-pkg`.
 
   - **A shared binary database format** (e.g. Apache Arrow, SQLite) that every
     tool reads directly.
@@ -617,9 +635,9 @@ it is to adapt to the change); that's summarised in a separate table below.
 | Alternative | Cost for `Cabal`, `ghc-pkg` | Cost for external tools to work | Cost for external tools to benefit |
 |-------------|-----------------------------|---------------------------------|------------------------------------|
 | Just improve `ghc-pkg recache` and Cabal's parser | `ghc-pkg` makes `recache` incremental. Cabal gets a faster parser for unit descriptions. | None. | None. |
-| Proposal, but with GHC's current layout | The above, and Cabal reads unit descriptions directly. | None. | Read `<unit-id>.conf` files directly. |
-| Proposal    | The above, and Cabal writes the new layout, and `ghc-pkg` handles the new layout and `${unitroot}`, converting `<unit-id>.conf` files during the transition. | Tools that write `<unit-id>.conf` files directly (nix, Bazel) must write the new layout once the transitional conversion is removed. None for tools that use `hc-pkg register` (Buck2). | Read `<unit-id>/unit.conf` files directly. |
-| Proposal, but with binary unit descriptions | The above, plus an implementation of the binary encoding (a new boot library), which `ghc-pkg` then uses to convert to and from the textual format. | As above, and tools that write unit descriptions by hand must also go through `hc-pkg register` or implement the encoding themselves. | As above, plus an implementation of the binary encoding. |
+| Proposal | The above, and Cabal reads unit descriptions directly. `ghc-pkg` makes multi-instance the default and checks that unit ids match file names. | None. | Read `<unit-id>.conf` files directly. |
+| Proposal, but with binary unit descriptions | The above, plus an implementation of the binary encoding (a new boot library), which `ghc-pkg` then uses to convert to and from the textual format. | Tools that write unit descriptions by hand must go through `hc-pkg register` or implement the encoding themselves. | As above, plus an implementation of the binary encoding. |
+| One directory per unit | As for the proposal, and Cabal installs build products into the unit's directory; `ghc-pkg` handles the new layout and `${unitroot}`. | Every tool that installs units must install them in the new layout. | Read `<unit-id>/unit.conf` files directly. |
 | `hc-pkg` providing selective queries textually | Cabal uses the new queries. `ghc-pkg` implements them, and changes how it stores package databases so that it can answer them cheaply. | None. | Use the new queries. |
 | `hc-pkg` providing selective queries via binary | As above, plus an implementation of the binary wire format (a new boot library). | None. | Use the new queries, with an implementation of the binary wire format. |
 | Common binary database format | Both rely on a new boot library that implements the format and queries on it. `ghc-pkg` creates the database and keeps it up to date. | None. | Use an implementation of the format, in their own language. |
