@@ -370,7 +370,12 @@ TODO
   - `${pkgroot}`
   - `hc-pkg` interface for saying where a DB is on disk
 
-## What follows
+## Impact
+
+As the proposal writes down current practice, most of its impact lies in what
+tools may now rely on.
+
+### Writers
 
 Writers can add or replace a unit description by renaming a `<unit-id>.conf`
 file into place from the same filesystem, and then calling `hc-pkg recache` to
@@ -379,64 +384,51 @@ make the unit visible to the compiler. If a writer is interrupted before calling
 compiler; any tool may call `hc-pkg recache` to bring the compiler's view up to
 date.
 
+This is how `cabal-install`, nix and Bazel register units today. Cabal's
+`Setup register` and Hadrian use `ghc-pkg update`/`register`. Buck2 uses
+`ghc-pkg register`. None of them need to change.
+
+### Readers
+
 Readers can read `<unit-id>.conf` files directly. Since files are only ever
 added, replaced or removed as a whole, a reader can tell **whether** anything
 changed from the modification time of the database directory, and **what**
 changed from the identity and change time of each file.
 
-## Impact
+  - Cabal reads unit descriptions directly, instead of calling `ghc-pkg dump`,
+    and keeps no view of its own: given its dependencies by unit id (as
+    `cabal-install`, Stack and nix do), it reads only the unit descriptions of
+    those units and of their transitive dependencies, each found by its unit id.
+    (When dependencies are only given by package name, it has to read every unit
+    description instead.)
 
-- GHC: no change to the compiler. It keeps reading `package.cache` and nothing
-  else.
+    Cabal keeps using `hc-pkg` as it does today for compilers that do not
+    implement the proposal.
 
-  Hadrian would need to install GHC's own libraries using the new layout.
+  - `cabal-install` keeps its own view of each package database, in a format of
+    its choosing, and brings it up to date on each run.
 
-- `ghc-pkg`: reads and writes package databases in the new layout, writing
-  atomically; keeps its textual interface for existing tools. `recache` and
-  `register` bring `package.cache` up to date by processing only the units that
-  have changed, instead of regenerating it from scratch. They also mark the
-  package database as changed, for the benefit of tools that read it directly.
-  It translates `${unitroot}` when writing `package.cache`, so that GHC does not
-  need to know about it, and expands it in its textual output as it does
-  `${pkgroot}`. For a transitional period, `recache` converts any
-  `<unit-id>.conf` file it finds in a package database to the new layout, with
-  a deprecation warning.
+### Haskell compilers
 
-- Cabal: reads unit descriptions directly, instead of calling `ghc-pkg dump`.
-  It keeps no view of its own.
-  - When it is given its dependencies by unit id (as `cabal-install`, Stack
-    and nix do), it reads only the unit descriptions of those units and of
-    their transitive dependencies, each found by its unit id.
-  - Otherwise, it reads every unit description, as it must find units by
-    package name.
+No changes are required to GHC itself. Other Haskell compilers can opt in to
+the proposal, giving other tools direct access to their package databases.
 
-  To register a unit, Cabal either calls `hc-pkg register`, which is unchanged,
-  or writes the unit description itself and calls `hc-pkg recache`. In the
-  latter case it writes the unit description in the new layout. Released
-  versions, which write a `<unit-id>.conf` file, keep working for as long as
-  `recache` converts such files.
+To implement the proposal, any `hc-pkg` must uphold the properties laid out
+in [§ Proposal](#proposal). For `ghc-pkg`, most of them already hold:
 
-  Cabal keeps using `hc-pkg` as it does today for compilers that do not
-  implement the proposal.
+| Property | Change required to `ghc-pkg` |
+|---|---|
+| Package databases are keyed by unit id | Make `--enable-multi-instance` the default behaviour and deprecate the flag. |
+| The unit id recorded in `<unit-id>.conf` is `<unit-id>` | Add the check. |
+| Package database change only by atomically adding/replacing/removing unit descriptions | No change needed. |
+| `hc-pkg` operations can be concurrent, with the compiler seeing a consistent view | No change needed (modulo fixing pre-existing bugs). |
+| `hc-pkg recache` is idempotent | No change needed. |
 
-- `cabal-install`: keeps its own view of each package database, in a format of
-  its choosing, and brings it up to date on each run; installs a unit into its
-  store as a single directory that includes the unit description, and then
-  calls `ghc-pkg recache` as it does today. The store no longer has a separate
-  package database: the store directory itself is the package database.
-
-- Other compilers: nothing required; tools keep using their `hc-pkg`. Adopting
-  the layout gives tools direct access to their package databases as well.
-
-- Other tools: they may adopt the layout if they choose to.
-  - Buck2 registers units with `ghc-pkg register`: nothing required.
-  - nix writes `.conf` files and calls `ghc-pkg recache`: expected to keep
-    working for as long as `recache` converts such files, and to move to the
-    new layout eventually. TODO: verify.
-  - Bazel does the same, but as build actions with declared inputs and
-    outputs, in which `recache` cannot move files. It is expected to need a
-    small change: write the new layout, or use `ghc-pkg register`.
-    TODO: verify.
+Independently of the specification, `ghc-pkg` should bring `package.cache` up
+to date in `recache`, `register`, `update` and `unregister` by processing only
+the unit descriptions that have changed, instead of regenerating it from
+scratch: this is what makes registration cheap in large package databases (see
+[§ Writes](#writes)).
 
 ## Benchmark results
 
