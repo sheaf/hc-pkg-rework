@@ -263,54 +263,29 @@ file), which is a cost builds pay each time a unit is registered:
   - Non-Haskell users (Bazel, nix, Buck2) should be able to adopt the proposal
     without particular difficulties, if they choose to do so.
 
-### Resolving the asymmetry
+### Letting tools keep their own view
 
-To resolve the asymmetry, we could extend the interface of `hc-pkg` to make it
-able to answer, in reasonable time, the queries that its consumers want to ask.
-But... which are those? The set of queries tools may want to make is not a
-closed set that is known in advance, so an educated guess (informed by the
-queries tools make today) would only be a best effort.
+One way to meet these requirements would be to extend the interface of
+`hc-pkg`, so that it can answer, in reasonable time, the queries that its
+consumers want to ask. But... which are those? The set of queries tools may
+want to make is not a closed set that is known in advance, so an educated guess
+(informed by the queries tools make today) would only be a best effort, and
+each new kind of query would need to be implemented by the `hc-pkg` of every
+compiler. Each query would also remain a separate program invocation.
 
-GHC never had that problem, as it is in control of its own format. Other tools
-should be in the same position, as far as access to the unit descriptions goes:
-able to derive their own view of the collection of unit descriptions in a
-package database, which they should be able to keep up to date cheaply.
+Instead, other tools should be put in the position the compiler is already in:
+able to derive their own view of the unit descriptions in a package database,
+in whatever form suits the queries they make. That is, a tool must be able
+to look up a unit description by unit id alone, to find out which unit
+descriptions were added, replaced or removed since it last looked, and to
+register a unit without disturbing other units or concurrent writers.
 
-This leaves the question of how tools get hold of the unit descriptions: handed
-over by `hc-pkg` (as `ghc-pkg dump` does today), or read directly from where
-they are stored.
-
-What tools need from a package database follows from the kind of queries they
-make:
-
-  - To look up information by unit id, a tool only needs to read the unit
-    description of that specific unit.
-  - For queries that range over the whole package database (e.g. a lookup by
-    package name), tools derive their own views of the data. To keep such
-    views up to date, they need to be able to find out which units have been
-    added since the tool last ran.
-  - To register a unit, a tool needs to be able to add it without disturbing
-    other units, or other tools doing the same concurrently.
-
-Storing each unit as its own entry in the file system, named by its unit id,
-provides all of this with no further machinery:
-
-  - an entry is found by its unit id alone,
-  - the file system records which entries exist and when each was last changed,
-  - creating an entry is atomic,
-  - separate entries do not interfere with each other.
-
-Handing unit descriptions over through `hc-pkg` would instead require every
-compiler to implement a mechanism that conveys what has changed. With one entry
-per unit, all that is missing is for the specification to say what the entries
-are, so that every tool can rely on them.
-
-Every view is then kept up to date in the same way, by processing only the
-units that have changed. This includes GHC's own view, `package.cache`:
-`ghc-pkg recache` still brings it up to date, but no longer by regenerating it
-from scratch. Other tools bring their views up to date when they next run,
-or straight away when they are the ones registering the unit. What's important
-is to make such synchronisation cheap.
+The [package database format currently in use by GHC](#ghcs-package-database-format)
+already fulfils all of this. All that's missing is to stabilise this layout and
+its operational behaviour so that tools can rely on it across compilers and
+compiler versions, instead of it being an implementation detail of GHC.
+Every view, including GHC's own `package.cache`, can then be kept up to date in
+the same way, by processing only the unit descriptions that have changed.
 
 ## Where build products live
 
@@ -616,7 +591,7 @@ it is to adapt to the change); that's summarised in a separate table below.
       - One process invocation per query.
       - Requires predicting which queries tools will want; every new kind
         of query needs a change to every compiler's `hc-pkg` (see
-        [§ Resolving the asymmetry](#resolving-the-asymmetry)).
+        [§ Letting tools keep their own view](#letting-tools-keep-their-own-view)).
 
   - **A shared binary database format** (e.g. Apache Arrow, SQLite) that every
     tool reads directly.
