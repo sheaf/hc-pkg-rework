@@ -24,8 +24,6 @@ lays out the interface between Cabal and a Haskell compiler `hc`:
 The specification has fallen behind practice. In particular, `dump` and `recache`,
 two `ghc-pkg` commands that build tools have long depended on, are not part of it.
 
-## Where build products live
-
 ## Current practice
 
 ### GHC's package database format
@@ -151,31 +149,23 @@ approach:
     because each package database belongs to a single compiler, and it avoids
     GHC having to do any work at startup to figure out whether its view is
     up to date. (The set of tools interacting with the package database is
-    open ended, so `ghc-pkg recache` neednt't be in the business of
+    open ended, so `ghc-pkg recache` needn't be in the business of
     synchronising their own views.)
 
 The problem with the second step is that, today, `ghc-pkg recache` regenerates
 `package.cache` from scratch, re-parsing every `.conf` file in the package
 database, although only one of them is new.
 
-Registered units are of two kinds:
+Registered units are of two kinds, and the two use package databases differently:
 
   - **In-place units** (e.g. local packages of a cabal project) keep their
-    build artifacts within the build tree, while their unit descriptions (in
-    separate package databases) point to these artifacts. As both the build
-    artifacts and the unit descriptions are only written by a single tool (e.g.
-    `cabal-install` invocations within that project), that tool is able to keep
-    them consistent.
-  - **Installed units** on the other hand place their build artifacts in
-    a permanent location, typically one that is shared between projects and
-    written to by several processes. In this case, no single tool is in a
-    position to keep them consistent.
-
-Today, the unit description of an installed unit is kept apart from its build
-products: a `.conf` file in the package database points to build products
-elsewhere. This is so even in the `cabal-install` store, which gives each unit
-a directory for its build products, but keeps unit descriptions in a separate
-package database.
+    build products within the build tree. Their unit descriptions (stored
+    in a package database belonging to the project) point to these build products.
+    When such a unit is rebuilt, its unit description is replaced.
+  - **Installed units** place their build products in a permanent location,
+    typically one that is shared between projects, such as the `cabal-install`
+    store. A unit is installed once, but several processes may try to install
+    the same unit at the same time.
 
 ### What other tools do
 
@@ -322,6 +312,33 @@ from scratch. Other tools bring their views up to date when they next run,
 or straight away when they are the ones registering the unit. What's important
 is to make such synchronisation cheap.
 
+## Where build products live
+
+The original Cabal specification places no constraint on where a unit's
+build products are: their locations are recorded in fields of the unit
+description (such as `library-dirs`). Cabal lets whoever installs a unit
+choose these locations: installation directories follow the GNU (autoconf)
+conventions (`--prefix`, `--libdir`, etc.), `Setup copy --destdir` installs
+into a staging directory (as `make install DESTDIR=...` does), and
+`Setup register --gen-script` defers registration to a script, which a
+distribution package runs when it is installed on the target system.
+
+This allows Haskell libraries to be installed according to different conventions:
+
+  - Distributions install a unit's files into the system's directories, often
+    split across several binary packages (e.g. the library, its profiling
+    libraries and its documentation), and register the unit when the package
+    is installed.
+  - `nix` gives each package its own (read-only) store path, and similarly
+    for `cabal-install`'s store.
+  - In-place units stay in the build tree, wherever the project happens to be.
+
+As build products need not be in the package database, a package database
+only needs to hold unit descriptions. Hence we propose to keep the database
+layout currently in use by GHC, in which each unit description is a single
+file. Giving each unit its own directory in a package database is discussed in
+[§ Alternatives](#alternatives).
+
 ## Proposal
 
 A package database is specific to a given Haskell compiler. It is specified
@@ -378,7 +395,7 @@ TODO
   - `${pkgroot}`
   - `hc-pkg` interface for saying where a DB is on disk
 
-### What follows
+## What follows
 
 Writers can add or replace a unit description by renaming a `<unit-id>.conf`
 file into place from the same filesystem, and then calling `hc-pkg recache` to
