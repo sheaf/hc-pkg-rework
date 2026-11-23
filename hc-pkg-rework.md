@@ -34,10 +34,6 @@ compiler can read its own package database as it likes, while all other tools
 that wish to interact with the package database are forced to do so via a
 separate `hc-pkg` process, and its associated textual format.
 
-This section reviews how GHC stores package databases, and how they are read
-and written today, at what cost. It then states what we require of a better
-arrangement, and outlines how the asymmetry can be resolved.
-
 ### GHC's package database format
 
 Before GHC 6.12, a package database was a single text file, `package.conf`,
