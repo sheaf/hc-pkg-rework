@@ -169,6 +169,8 @@ Registered units are of two kinds, and the two use package databases differently
 
 ### What other tools do
 
+TODO
+
 ## Motivation
 
 ### Benchmarks: package database reads & writes
@@ -641,32 +643,3 @@ it is to adapt to the change); that's summarised in a separate table below.
 | `hc-pkg` providing selective queries textually | Cabal uses the new queries. `ghc-pkg` implements them, and changes how it stores package databases so that it can answer them cheaply. | None. | Use the new queries. |
 | `hc-pkg` providing selective queries via binary | As above, plus an implementation of the binary wire format (a new boot library). | None. | Use the new queries, with an implementation of the binary wire format. |
 | Common binary database format | Both rely on a new boot library that implements the format and queries on it. `ghc-pkg` creates the database and keeps it up to date. | None. | Use an implementation of the format, in their own language. |
-
-
-## Extensions
-
-### Builds
-
-`cabal-install` derives unit ids via nix-style input hashing: a unit id is a
-hash of everything that goes into building the unit, including the unit ids of
-its dependencies.
-
-A unit can be built in several *ways* (vanilla, profiling, dynamic,
-etc.) and with various options (e.g. optimisation levels). The issue is that
-`cabal-install` hashes **all** inputs together when computing unit ids. An
-undesired consequence is that enabling profiling also requires rebuilding the
-vanilla way, as the unit id of every unit involved changes.
-
-To avoid this, we could allow several *builds* to be registered for a given
-unit id, each with its own ways, ABI and build products. Compilers and build
-tools would then select which build of each unit to use, for example:
-
-  - profiled dependencies, to link a profiled program;
-  - vanilla/dynamic/bytecode dependencies (as appropriate), to run a Template
-    Haskell splice.
-
-The layout proposed here deliberately takes this into account: as each unit has
-a directory of its own, it allows a build to be recorded by adding to that
-directory, with its own description and build products, leaving untouched the
-unit description and any builds already there.
-
