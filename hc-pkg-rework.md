@@ -148,6 +148,80 @@ to know whether the package database changed in the meantime.
 
 ### Registration
 
+Build systems and distributions register units in one of two ways: through
+`ghc-pkg register` (or `ghc-pkg update`), or by placing a `.conf` file into the
+package database and calling `ghc-pkg recache`.
+
+| Tool | Registration | Unregistration | Name of unit description file |
+|---|---|---|---|
+| `cabal-install` | Store: place `.conf` file, `ghc-pkg recache`<br>In-place units: `ghc-pkg update` | None | `<unit-id>.conf` |
+| Cabal's `Setup register` | `ghc-pkg register`/`update` | `ghc-pkg unregister` (`Setup unregister`) | N/A |
+| Debian, Fedora, Gentoo | Package manager places `.conf` file, then `ghc-pkg recache` | Package manager removes `.conf` file, then `ghc-pkg recache` | Debian: `<name>-<version>.conf`<br>Fedora: `<name>-<version>.conf` (packages with a single library), `<unit-id>.conf` (otherwise)<br>Gentoo: `<unit-id>.conf` |
+| Arch | `ghc-pkg update` (via `Setup register --gen-script`) | `ghc-pkg unregister` (via `Setup unregister --gen-script`) | N/A |
+| nix | Place `.conf` file, `ghc-pkg recache` | None | `<unit-id>.conf` |
+| Bazel (`rules_haskell`) | Place `.conf` file, `ghc-pkg recache` | None | `<unit-id>.conf` |
+| Stack | Cabal's `Setup register` | Remove `.conf` file, `ghc-pkg recache` | N/A |
+| Hadrian | `ghc-pkg register`/`update` | `ghc-pkg unregister` | N/A |
+| Buck2 | `ghc-pkg register` | None | N/A |
+
+All of them place `.conf` files atomically, or before anything can read the
+package database: `cabal-install`, `dpkg` (Debian), `rpm` (Fedora) and Portage
+(Gentoo) write each file under a temporary name and rename it into place, while
+nix and Bazel assemble package databases that nothing reads until they are
+complete.
+
+nix creates package databases whose `.conf` files are symbolic links.
+
+Bazel reads the toolchain's global package database by parsing its `.conf`
+files directly. For linking, it also creates a package database holding a
+single pseudo-unit with no `id` field, whose only purpose is to pass the linker
+flags of the target's C library dependencies to GHC through `-package`.
+
+Placing a `.conf` file and calling `ghc-pkg recache` is exactly the right kind
+of approach:
+
+  - Placing a new file touches nothing but the new unit, and the mechanism
+    extends naturally to concurrent registration.
+  - `ghc-pkg recache` updates GHC's view of the database. This makes sense
+    because each package database belongs to a single compiler, and it avoids
+    GHC having to do any work at startup to figure out whether its view is
+    up to date.
+
+The problem with the second step is that, today, `ghc-pkg recache` regenerates
+`package.cache` from scratch, re-parsing every `.conf` file in the package
+database, although only one of them is new.
+
+### Where build products live
+
+The original Cabal specification places no constraint on where a unit's
+build products are: their locations are recorded in fields of the unit
+description (such as `library-dirs`). Cabal lets whoever installs a unit
+choose these locations: installation directories follow the GNU (autoconf)
+conventions (`--prefix`, `--libdir`, etc.), `Setup copy --destdir` installs
+into a staging directory (as `make install DESTDIR=...` does), and
+`Setup register --gen-script` defers registration to a script, which a
+distribution package runs when it is installed on the target system.
+
+This allows Haskell libraries to be installed according to different conventions:
+
+  - Distributions install a unit's files into the system's directories, often
+    split across several binary packages (e.g. the library, its profiling
+    libraries and its documentation), and register the unit when the package
+    is installed.
+  - `nix` gives each package its own (read-only) store path, and similarly
+    for `cabal-install`'s store.
+
+Registered units are of two kinds, and the two use package databases differently:
+
+  - **In-place units** (e.g. local packages of a cabal project) keep their
+    build products within the build tree. Their unit descriptions (stored
+    in a package database belonging to the project) point to these build products.
+    When such a unit is rebuilt, its unit description is replaced.
+  - **Installed units** place their build products in a permanent location,
+    typically one that is shared between projects, such as the `cabal-install`
+    store. A unit is installed once, but several processes may try to install
+    the same unit at the same time.
+
 ## Motivation
 
 ### Benchmarks: package database reads & writes
@@ -632,9 +706,9 @@ it is to adapt to the change); that's summarised in a separate table below.
     - **Cons**
 
       - Build products need not be in the package database
-        (see [§ Registration](#registration)), so a package database
-        only needs to hold unit descriptions, which the current layout does
-        with a single file each.
+        (see [§ Where build products live](#where-build-products-live)), so a
+        package database only needs to hold unit descriptions, which the
+        current layout does with a single file each.
       - Build products can only stay where installers put them (read-only
         system directories, nix store paths, build trees for in-place units) if
         a unit's directory may be a symlink, but at that point we're not really
