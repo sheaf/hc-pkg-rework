@@ -21,8 +21,12 @@ lays out the interface between Cabal and a Haskell compiler `hc`:
     some implementation-specific way; how it does so is not constrained by the
     Cabal."
 
-The specification has fallen behind practice. In particular, `recache`, a
-`ghc-pkg` command that build tools have long depended on, is not part of it.
+The specification has fallen behind practice:
+
+  - units are now identified by unit id (not by package name & version);
+  - several tools read or write GHC's package databases directly;
+  - tools work with stacks of package databases (not just the user/global
+    package databases).
 
 ## Current practice
 
