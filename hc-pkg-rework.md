@@ -370,6 +370,35 @@ Add the following rows:
 
 ### Changes to `ghc-pkg`
 
+These changes are required for `ghc-pkg` to implement the proposal:
+
+  - `--enable-multi-instance` becomes the default behaviour, and the flag is
+    deprecated.
+
+  - `ghc-pkg` gains the `path` command.
+
+  - `register`, `update` and `recache` reject a `<unit-id>.conf` file whose
+    `id` field is not `<unit-id>`, and unit ids with characters other than
+    ASCII letters and digits and `.`, `_`, `+`, `-`.
+
+  - `update` replaces the description of an already registered unit in
+    `package.cache` too, not only its `.conf` file.
+
+  - A `<unit-id>.conf` file that `ghc-pkg` finds when listing the package
+    database directory, but that no longer exists when it reads the file, is
+    treated as removed instead of causing an error.
+
+  - Commands that write `package.cache` list the package database directory
+    and read unit description files while holding their lock.
+
+  - `expose`, `hide`, `trust` and `distrust` are deprecated, and GHC's
+    documentation points to the `-trust` and `-distrust` flags instead.
+
+Independently of the specification, `ghc-pkg` should bring `package.cache` up
+to date in `recache`, `register`, `update` and `unregister` by processing only
+the unit descriptions that have changed, instead of regenerating it from
+scratch: this is what makes registration cheap in large package databases.
+
 ### Writers
 
 Writers add or replace a unit description either with `hc-pkg register` or
