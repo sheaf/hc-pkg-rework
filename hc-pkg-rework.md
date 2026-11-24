@@ -2,29 +2,6 @@
 
 ## Summary
 
-The Cabal specification defines the *installed package description* as the way
-for the build system to tell the compiler which libraries are available. What it
-describes is nowadays called a *unit* (as it is not a package in Cabal's sense),
-so in this document we will call these **unit descriptions**.
-
-The specification has fallen behind practice: it only lets tools read unit
-descriptions through the compiler's `hc-pkg` program, so tools such as Cabal end
-up reading every unit description in a package database each time they run,
-which becomes dramatically slow as package databases grow. Various tools have
-also come to rely on how GHC lays out package databases on disk, which the
-specification leaves to each compiler.
-
-This proposal formalises GHC's current layout and its properties as the
-specification of how to store Haskell package databases on disk.
-Tools can then depend on this layout, enabling them to answer package database
-queries quickly from their own cached incremental views.
-
-GHC's layout has exactly the properties that tools need: we compared it with
-various [alternatives](#alternatives), and each requires more changes to
-compilers or existing tools, with none serving tools better overall.
-
-All tools that work with `hc-pkg` today keep working.
-
 ## What the Cabal specification says
 
 [Section 3 of the Cabal specification](https://www.haskell.org/cabal/proposal/x272.html)
@@ -41,51 +18,9 @@ lays out the interface between Cabal and a Haskell compiler `hc`:
     some implementation-specific way; how it does so is not constrained by the
     Cabal."
 
-The specification has fallen behind practice:
-
-  - units are now identified by unit id (not by package name & version);
-  - several tools read or write GHC's package databases directly;
-  - tools work with stacks of package databases (not just the user/global
-    package databases).
-
 ## Current practice
 
-### GHC's package database format
-
-Before GHC 6.12, a package database was a single text file, `package.conf`,
-which both `ghc-pkg` and `ghc` parsed. As parsing a single text file was slow
-([GHC#2089](https://gitlab.haskell.org/ghc/ghc/-/work_items/2089)), GHC 6.12
-changed it to become a directory of `.conf` files (one per unit) plus a
-binary `package.cache` file that `ghc-pkg` regenerates each time the database
-changes. This `package.cache` file was a `Binary` encoding of Cabal's
-`InstalledPackageInfo` type.
-
-To avoid depending on `Cabal` (e.g. to avoid locking users of the `ghc` library
-into a single `Cabal` version), from GHC 7.10 the format changed: [GHC
-got its own type](https://gitlab.haskell.org/ghc/ghc/-/commit/27d6c089549a2ee815940e6630a54cb372bbbcd2) ([`GenericUnitInfo`/`DbUnitInfo`](https://gitlab.haskell.org/ghc/ghc/-/blob/5b841d824afba607de31f9dafae3afca9ce528b9/libraries/ghc-boot/GHC/Unit/Database.hs#L103-113) in `ghc-boot`),
-and the `package.cache` file has since had [two sections](https://gitlab.haskell.org/ghc/ghc/-/commit/8d7a1dcdbee47a980d0ecc8fa8e9336866a75d1b),
-both written by `ghc-pkg`, each private to the program that reads it:
-
-  - GHC's section is defined by a type in `ghc-boot`, and is only readable by
-    GHCs that ship with the same (or compatible) `ghc-boot`. Its layout has
-    changed between GHC releases with no change to the file's version number.
-  - `ghc-pkg`'s section is serialised using the `Binary InstalledPackageInfo`
-    instance of the `Cabal-syntax` it was linked against.
-
-The `.conf` files themselves, from which `ghc-pkg recache` generates
-`package.cache`, are laid out as follows:
-
-  - Each unit description is a file at the root of the package database
-    directory, in the syntax of `hc-pkg register`. `ghc-pkg` names each file
-    `<unit-id>.conf`, after its unit id, so that a package database is keyed by
-    unit id.
-  - A unit description file is only ever added, replaced or removed as a
-    whole: `ghc-pkg` writes a new description to a temporary file and renames
-    it into place, and removes one by deleting its file.
-  - Without `--enable-multi-instance`, registering a unit also removes any unit
-    with the same package name and version (and instantiation).
-
-### Overview of package database interactions
+### Walkthrough of a build
 
 Suppose we invoke `cabal-install` to build a library `q` which depends on
 another library `p`. Today, that works as follows:
@@ -148,6 +83,8 @@ requires reading information from the package database:
 | Package name | Which units provide this package, and what do they depend on? | `cabal-install`'s solver |
 | Module name | Which units expose this module? | the compiler |
 
+### GHC's package database layout
+
 ### Reading package databases
 
 GHC never goes through `hc-pkg`: it reads `package.cache` directly, in the form
@@ -170,58 +107,7 @@ text, the tool parses that text back, and the result is discarded when the tool
 exits. A tool could not keep it for its next run in any case, as it has no way
 to know whether the package database changed in the meantime.
 
-### Registering and installing units
-
-To register a unit, `cabal-install` places a new `.conf` file into the package
-database, and then calls `ghc-pkg recache`. This is exactly the right kind of
-approach:
-
-  - Placing a new file touches nothing but the new unit, and the mechanism
-    extends naturally to concurrent registration.
-  - `ghc-pkg recache` updates GHC's view of the database. This makes sense
-    because each package database belongs to a single compiler, and it avoids
-    GHC having to do any work at startup to figure out whether its view is
-    up to date.
-
-The problem with the second step is that, today, `ghc-pkg recache` regenerates
-`package.cache` from scratch, re-parsing every `.conf` file in the package
-database, although only one of them is new.
-
-Registered units are of two kinds, and the two use package databases differently:
-
-  - **In-place units** (e.g. local packages of a cabal project) keep their
-    build products within the build tree. Their unit descriptions (stored
-    in a package database belonging to the project) point to these build products.
-    When such a unit is rebuilt, its unit description is replaced.
-  - **Installed units** place their build products in a permanent location,
-    typically one that is shared between projects, such as the `cabal-install`
-    store. A unit is installed once, but several processes may try to install
-    the same unit at the same time.
-
-### Registration in practice
-
-Build systems and distributions register units in one of two ways: through
-`ghc-pkg register` (or `ghc-pkg update`), or by placing a `.conf` file into the
-package database and calling `ghc-pkg recache`.
-
-| Tool | Registration | Unregistration | Name of unit description file |
-|---|---|---|---|
-| `cabal-install` | Place `.conf` file, `ghc-pkg recache` | None | `<unit-id>.conf` |
-| Cabal's `Setup register` | `ghc-pkg register`/`update` | `ghc-pkg unregister` (`Setup unregister`) | N/A |
-| Debian, Fedora, Gentoo | Place `.conf`, `ghc-pkg recache` | Remove `.conf` file, `ghc-pkg recache` | Debian: `<name>-<version>.conf`<br>Fedora: `<name>-<version>.conf` (packages with a single library), `<unit-id>.conf` (otherwise)<br>Gentoo: `<unit-id>.conf` |
-| Arch | `ghc-pkg update` (via `Setup register --gen-script`) | `ghc-pkg unregister` (via `Setup unregister --gen-script`) | N/A |
-| nix | Place `.conf` file, `ghc-pkg recache` | None | `<unit-id>.conf` |
-| Bazel (`rules_haskell`) | Place `.conf` file, `ghc-pkg recache` | None | `<unit-id>.conf` |
-| Stack | Cabal's `Setup register` | Remove `.conf` file, `ghc-pkg recache` | N/A |
-| Hadrian | `ghc-pkg register`/`update` | `ghc-pkg unregister` | N/A |
-| Buck2 | `ghc-pkg register` | None | N/A |
-
-nix creates package databases whose `.conf` files are symbolic links.
-
-Bazel reads the toolchain's global package database by parsing its `.conf`
-files directly. For linking, it also creates a package database holding a
-single pseudo-unit with no `id` field, whose only purpose is to pass the linker
-flags of the target's C library dependencies to GHC through `-package`.
+### Registration
 
 ## Motivation
 
@@ -319,61 +205,7 @@ file), which is a cost builds pay each time a unit is registered:
 
 ## Approach
 
-### Letting tools keep their own view
-
-One way to meet these requirements would be to extend the interface of
-`hc-pkg`, so that it can answer, in reasonable time, the queries that its
-consumers want to ask. But... which are those? The set of queries tools may
-want to make is not a closed set that is known in advance, so an educated guess
-(informed by the queries tools make today) would only be a best effort, and
-each new kind of query would need to be implemented by the `hc-pkg` of every
-compiler. Each query would also remain a separate program invocation.
-
-Instead, other tools should be put in the position the compiler is already in:
-able to derive their own view of the unit descriptions in a package database,
-in whatever form suits the queries they make. That is, a tool must be able
-to look up a unit description by unit id alone, to find out which unit
-descriptions were added, replaced or removed since it last looked, and to
-register a unit without disturbing other units or concurrent writers.
-
-The [package database format currently in use by GHC](#ghcs-package-database-format)
-already fulfils all of this (the one caveat being that some distributions do
-not name `.conf` files after their unit id; see
-[§ Registration in practice](#registration-in-practice)).
-All that's missing is to stabilise this layout and its operational behaviour so
-that tools can rely on it across compilers and compiler versions, instead of it
-being an implementation detail of GHC.
-Every view, including GHC's own `package.cache`, can then be kept up to date in
-the same way, by processing only the unit descriptions that have changed.
-The set of tools interacting with the package database is open ended, so
-`ghc-pkg recache` needn't be in the business of synchronising their own views.
-
-### Where build products live
-
-The original Cabal specification places no constraint on where a unit's
-build products are: their locations are recorded in fields of the unit
-description (such as `library-dirs`). Cabal lets whoever installs a unit
-choose these locations: installation directories follow the GNU (autoconf)
-conventions (`--prefix`, `--libdir`, etc.), `Setup copy --destdir` installs
-into a staging directory (as `make install DESTDIR=...` does), and
-`Setup register --gen-script` defers registration to a script, which a
-distribution package runs when it is installed on the target system.
-
-This allows Haskell libraries to be installed according to different conventions:
-
-  - Distributions install a unit's files into the system's directories, often
-    split across several binary packages (e.g. the library, its profiling
-    libraries and its documentation), and register the unit when the package
-    is installed.
-  - `nix` gives each package its own (read-only) store path, and similarly
-    for `cabal-install`'s store.
-  - In-place units stay in the build tree, wherever the project happens to be.
-
-As build products need not be in the package database, a package database only
-needs to hold unit descriptions. This means there is no need to go beyond the
-layout currently used by GHC, in which each unit description is a single file.
-Giving each unit its own directory in a package database is discussed in
-[§ Alternatives](#alternatives).
+### Tools keep their own views
 
 ## Proposal
 
@@ -531,6 +363,8 @@ Add the following rows:
 As the proposal writes down current practice, most of its impact lies in what
 tools may now rely on.
 
+### Changes to `ghc-pkg`
+
 ### Writers
 
 Writers add or replace a unit description either with `hc-pkg register` or
@@ -575,23 +409,6 @@ database.
 
 No changes are required to GHC itself. Other Haskell compilers can opt in to
 the proposal, giving other tools direct access to their package databases.
-
-To implement the proposal, any `hc-pkg` must uphold the properties laid out
-in [§ Proposal](#proposal). For `ghc-pkg`, most of them already hold:
-
-| Property | Change required to `ghc-pkg` |
-|---|---|
-| Package databases are keyed by unit id | Make `--enable-multi-instance` the default behaviour and deprecate the flag. |
-| The unit id recorded in `<unit-id>.conf` is `<unit-id>` | Add the check: `register`, `update` and `recache` reject a mismatched file. |
-| Package database change only by atomically adding/replacing/removing unit descriptions | No change needed. |
-| `hc-pkg` operations can be concurrent, with the compiler seeing a consistent view | No change needed (modulo fixing pre-existing bugs). |
-| `hc-pkg recache` is idempotent | No change needed. |
-| `hc-pkg path` prints paths of package databases in a stack | Add the new `path` command. |
-
-Independently of the specification, `ghc-pkg` should bring `package.cache` up
-to date in `recache`, `register`, `update` and `unregister` by processing only
-the unit descriptions that have changed, instead of regenerating it from
-scratch: this is what makes registration cheap in large package databases.
 
 ## Benchmark results
 
