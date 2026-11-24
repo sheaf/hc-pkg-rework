@@ -2,8 +2,28 @@
 
 ## Summary
 
-TODO: just write today's common practice into the spec, which allows readers
-to depend on the layout for their own benefits.
+The Cabal specification defines the *installed package description* as the way
+for the build system to tell the compiler which libraries are available. What it
+describes is nowadays called a *unit* (as it is not a package in Cabal's sense),
+so in this document we will call these **unit descriptions**.
+
+The specification has fallen behind practice: it only lets tools read unit
+descriptions through the compiler's `hc-pkg` program, so tools such as Cabal end
+up reading every unit description in a package database each time they run,
+which becomes dramatically slow as package databases grow. Various tools have
+also come to rely on how GHC lays out package databases on disk, which the
+specification leaves to each compiler.
+
+This proposal formalises GHC's current layout and its properties as the
+specification of how to store Haskell package databases on disk.
+Tools can then depend on this layout, enabling them to answer package database
+queries quickly from their own cached incremental views.
+
+GHC's layout has exactly the properties that tools need: we compared it with
+various [alternatives](#alternatives), and each requires more changes to
+compilers or existing tools, with none serving tools better overall.
+
+All tools that work with `hc-pkg` today keep working.
 
 ## What the Cabal specification says
 
@@ -562,7 +582,7 @@ in [§ Proposal](#proposal). For `ghc-pkg`, most of them already hold:
 | Property | Change required to `ghc-pkg` |
 |---|---|
 | Package databases are keyed by unit id | Make `--enable-multi-instance` the default behaviour and deprecate the flag. |
-| The unit id recorded in `<unit-id>.conf` is `<unit-id>` | Add the check. |
+| The unit id recorded in `<unit-id>.conf` is `<unit-id>` | Add the check: `register`, `update` and `recache` reject a mismatched file. |
 | Package database change only by atomically adding/replacing/removing unit descriptions | No change needed. |
 | `hc-pkg` operations can be concurrent, with the compiler seeing a consistent view | No change needed (modulo fixing pre-existing bugs). |
 | `hc-pkg recache` is idempotent | No change needed. |
