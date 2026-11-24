@@ -85,6 +85,45 @@ requires reading information from the package database:
 
 ### GHC's package database layout
 
+Before GHC 6.12 (2009), GHC stored a package database as a single text file,
+`package.conf`, which both `ghc-pkg` and `ghc` parsed. As parsing a single
+text file [was slow](https://gitlab.haskell.org/ghc/ghc/-/work_items/2089),
+GHC 6.12 changed it to a directory of `.conf` files (one per unit) plus a
+binary `package.cache` file that `ghc-pkg` regenerates each time the database
+changes.
+
+Since then, each unit description in a GHC package database has been a file
+at the root of the package database directory, named `<unit-id>.conf` after
+its unit id and in the syntax of `hc-pkg register`, so that a package database
+is keyed by unit id.
+
+`ghc-pkg` changes a package database as follows:
+
+  - It only ever adds, replaces or removes a unit description file as a
+    whole: it writes a new description to a temporary file and renames it into
+    place, and removes one by deleting its file.
+  - Without `--enable-multi-instance`, registering a unit also removes any unit
+    with the same package name and version (and instantiation).
+
+Since GHC 7.2, GHC also allows paths in a unit description to begin with
+`${pkgroot}`, which stands for the directory containing the package database
+directory.
+GHC's own global package database uses this for relocatable GHC installations.
+
+Initially, the `package.cache` file contained the Cabal `InstalledPackageInfo`
+of each unit, as a `Binary`-encoded list.
+To avoid depending on `Cabal` (e.g. to avoid locking users of the `ghc` library
+into a single `Cabal` version), from GHC 7.10 the format changed: [GHC
+got its own type](https://gitlab.haskell.org/ghc/ghc/-/commit/27d6c089549a2ee815940e6630a54cb372bbbcd2) ([`GenericUnitInfo`/`DbUnitInfo`](https://gitlab.haskell.org/ghc/ghc/-/blob/5b841d824afba607de31f9dafae3afca9ce528b9/libraries/ghc-boot/GHC/Unit/Database.hs#L103-113) in `ghc-boot`),
+and the `package.cache` file has since had [two sections](https://gitlab.haskell.org/ghc/ghc/-/commit/8d7a1dcdbee47a980d0ecc8fa8e9336866a75d1b),
+both written by `ghc-pkg`, each private to the program that reads it:
+
+  - GHC's section is defined by a type in `ghc-boot`, and is only readable by
+    GHCs that ship with the same (or compatible) `ghc-boot`. Its layout has
+    changed between GHC releases with no change to the file's version number.
+  - `ghc-pkg`'s section is serialised using the `Binary InstalledPackageInfo`
+    instance of the `Cabal-syntax` it was linked against.
+
 ### Reading package databases
 
 GHC never goes through `hc-pkg`: it reads `package.cache` directly, in the form
