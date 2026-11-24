@@ -73,10 +73,12 @@ another library `p`. Today, that works as follows:
 
   2. Check what is already installed.
 
-     The plan assigns a unit id to every unit that the build involves.
-     `cabal-install` asks whether a unit with that id is already installed, in
-     which case there is nothing left to do for it. Let us assume that this is
-     the case for `p`, but not for `q`.
+     The plan assigns a unit id to every unit that the build involves. Units
+     the solver took from the global package database are already installed;
+     for the others, `cabal-install` checks whether its store has an entry for
+     that unit id, in which case there is nothing left to do for it.
+
+     We assume that `p` is found to be already installed while `q` isn't.
 
   3. Configure `q`.
 
@@ -113,8 +115,8 @@ requires reading information from the package database:
 
 | Units selected by | Question | Asked by |
 |---|---|---|
-| Unit id | Is this unit installed? What is its version? | `cabal-install`, Cabal |
-| Unit ids and their dependencies | What do I need to build against these units? | Cabal, the compiler |
+| Unit id | What is this unit's version? | Cabal |
+| Unit ids and their dependencies | What do I need to build against these units? | `cabal-install`, Cabal, the compiler |
 | Package name | Which units provide this package, and what do they depend on? | `cabal-install`'s solver |
 | Module name | Which units expose this module? | the compiler |
 
@@ -136,10 +138,10 @@ id, so that a package database is keyed by unit id.
 
   - It writes a new unit description to a temporary file and renames it into
     place, and removes one by deleting its file.
-  - Without `--enable-multi-instance`, registering a unit also removes any unit
-    with the same package name and version (and instantiation). This includes
-    an earlier description of the same unit, whose file is deleted before the
-    new one is written.
+  - Without `--enable-multi-instance`, `update` removes any unit with the same
+    package name and version (where `register` would fail), including an
+    earlier description of the same unit, whose file is deleted before the new
+    one is written.
 
 Since GHC 7.2, GHC also allows paths in a unit description to begin with
 `${pkgroot}`, which stands for the directory containing the package database
@@ -205,8 +207,6 @@ package database: `cabal-install`, `dpkg` (Debian), `rpm` (Fedora) and Portage
 (Gentoo) write each file under a temporary name and rename it into place, while
 nix and Bazel assemble package databases that nothing reads until they are
 complete.
-
-nix creates package databases whose `.conf` files are symbolic links.
 
 Bazel reads the toolchain's global package database by parsing its `.conf`
 files directly. For linking, it also creates a package database holding a
@@ -429,17 +429,17 @@ unchanged.
 > Units are registered in a package database by unit id. In particular, this
 > ensures that multiple versions of a given package can be registered.
 
-**§3.1.1.**: remove "User packages *shadow* global packages...". Shadowing is
+**§3.1.1**: remove "User packages *shadow* global packages...". Shadowing is
 now covered in §3.3.
 
-**§3.1.2.**: remove "The registration program `hc-pkg` provides operations to
+**§3.1.2**: remove "The registration program `hc-pkg` provides operations to
 expose or hide..." and "Hiding or exposing a package is an operation that can be
 performed, by `hc-pkg`, on any package.".
 
-**§3.1.3.**: remove. The dependency checks are now covered in §3.3, and the
+**§3.1.3**: remove. The dependency checks are now covered in §3.3, and the
 check on module names is dropped.
 
-**§3.3.**: replace the first paragraph with
+**§3.3**: replace the first paragraph with
 
 > Registering a unit with a compiler records its unit description in a package
 > database, as specified below. Much of a unit description is independent of
@@ -492,7 +492,8 @@ check on module names is dropped.
 >     Adding and replacing are performed by atomically placing a
 >     `<unit-id>.conf` file, or by `hc-pkg register`/`hc-pkg update`.
 >     Removing is performed by deleting a `<unit-id>.conf` file, or by
->     `hc-pkg unregister`.
+>     `hc-pkg unregister`. NB: `hc-pkg update` may also remove other unit
+>     descriptions (see Table 1).
 >
 >     `hc-pkg register` and `hc-pkg update` check that every unit that the new
 >     unit depends on is registered, in that package database or in an earlier
@@ -531,7 +532,7 @@ check on module names is dropped.
 > on the last package database that contains the unit, among the named package
 > databases, or the whole stack if none is named.
 
-**§3.3, Table 1.** Remove the rows for `hc-pkg expose` and `hc-pkg hide`.
+**§3.3, Table 1**: remove the rows for `hc-pkg expose` and `hc-pkg hide`.
 Replace `hc-pkg register {filename | -} [--user | --global]` with
 `hc-pkg register {filename | -}`, changing its description to
 
@@ -550,13 +551,13 @@ Add the following rows:
 | `hc-pkg recache` | Bring the compiler's view of the package database up to date. |
 | `hc-pkg path` | Print the directory of each package database in the stack, one per line, in stack order, whether or not the directory exists. |
 
-**§3.3, after Table 1.**: replace the whole paragraph with
+**§3.3, after Table 1**: replace the whole paragraph with
 
 > A `<pkg>` argument can be a package ID, such as "`hunit-2.3`", or just a package
 > name, such as "`hunit`". With the `--unit-id` flag, it is a unit id instead.
 > The command applies to every unit matching the argument.
 
-**§3.4.**:
+**§3.4**: provide its contents as
 
 > # Syntax of unit descriptions
 >
@@ -574,8 +575,8 @@ These changes are required for `ghc-pkg` to implement the proposal:
 
   - `ghc-pkg` gains the `path` command.
 
-  - `register`, `update` and `recache` reject a `<unit-id>.conf` file whose
-    `id` field is not `<unit-id>`, and unit ids with characters other than
+  - `register`, `update` and `recache` fail on a `<unit-id>.conf` file whose
+    `id` field is not `<unit-id>`, and on unit ids with characters other than
     ASCII letters and digits and `.`, `_`, `+`, `-`.
 
   - When `update` replaces a unit description with one that has the same unit
@@ -633,6 +634,9 @@ Readers can read `<unit-id>.conf` files directly. Since files are only ever
 added, replaced or removed as a whole, a reader can tell **whether** anything
 changed from the modification time of the database directory, and **what**
 changed from the identity and change time of each file.
+NB: as timestamps have a limited resolution, a reader should only record a
+modification time that is at least one tick old when it looks (otherwise, a new
+modification may happen within the same tick).
 
 A reader finds the directories of the package databases in a stack with
 `hc-pkg path`, and resolves shadowing between them by unit id itself. A file
@@ -723,11 +727,10 @@ up to date.
 | Cabal configure pkg-db reads | 750 ms<br>2.9 GB | 1.46 s<br>5.7 GB | 2.93 s<br>11.3 GB | 5.47 s<br>22.3 GB | 10.6 s<br>44.6 GB |
 | **Proposal** | | | | | |
 | Cabal configure query (28 units) | 17 ms<br>77 MB | 17 ms<br>77 MB | 17 ms<br>77 MB | 15 ms<br>77 MB | 15 ms<br>77 MB |
-| `cabal-install`: are the plan's units installed? | 19 µs | 22 µs | 15 µs | 16 µs | 18 µs |
 | `cabal-install`: solver query | 76 µs | 93 µs | 83 µs | 90 µs | 87 µs |
 
-The last two rows include the time to open the views (one for each package
-database involved) by memory mapping them; queries read off just what they need.
+The solver query includes the time to open the views (one for each package
+database involved) by memory mapping them; it reads off just what it needs.
 
 The upshot is that, with the proposal, queries no longer depend on the size of
 the package database.
