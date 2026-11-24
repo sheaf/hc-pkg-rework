@@ -18,6 +18,17 @@ lays out the interface between Cabal and a Haskell compiler `hc`:
     some implementation-specific way; how it does so is not constrained by the
     Cabal."
 
+The specification has fallen behind practice:
+
+  - units are now identified by unit id (not by package name & version);
+  - several tools read or write GHC's package databases directly;
+  - tools work with stacks of package databases (not just the user/global
+    package databases).
+
+Moreover, the specification provides no reasonable means of querying many units
+at once (`hc-pkg describe` and `hc-pkg field` take a single package), so tools
+resort to `ghc-pkg dump`, which is outside the specification.
+
 ## Current practice
 
 ### Walkthrough of a build
