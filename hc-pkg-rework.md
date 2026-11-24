@@ -492,8 +492,7 @@ check on module names is dropped.
 >     Adding and replacing are performed by atomically placing a
 >     `<unit-id>.conf` file, or by `hc-pkg register`/`hc-pkg update`.
 >     Removing is performed by deleting a `<unit-id>.conf` file, or by
->     `hc-pkg unregister`. `hc-pkg register` and `hc-pkg update` change no
->     other unit description.
+>     `hc-pkg unregister`.
 >
 >     `hc-pkg register` and `hc-pkg update` check that every unit that the new
 >     unit depends on is registered, in that package database or in an earlier
@@ -547,7 +546,7 @@ Add the following rows:
 
 | | |
 |---|---|
-| `hc-pkg update {filename \| -}` | Register the unit using the specified unit description, replacing any unit description with the same unit id. |
+| `hc-pkg update {filename \| -}` | Register the unit using the specified unit description, replacing any unit description with the same package name and version. |
 | `hc-pkg recache` | Bring the compiler's view of the package database up to date. |
 | `hc-pkg path` | Print the directory of each package database in the stack, one per line, in stack order, whether or not the directory exists. |
 
@@ -573,14 +572,15 @@ Add the following rows:
 
 These changes are required for `ghc-pkg` to implement the proposal:
 
-  - `--enable-multi-instance` becomes the default behaviour, and the flag is
-    deprecated.
-
   - `ghc-pkg` gains the `path` command.
 
   - `register`, `update` and `recache` reject a `<unit-id>.conf` file whose
     `id` field is not `<unit-id>`, and unit ids with characters other than
     ASCII letters and digits and `.`, `_`, `+`, `-`.
+
+  - When `update` replaces a unit description with one that has the same unit
+    id, it does so with a single rename, instead of deleting the old file
+    first.
 
   - `update` replaces the description of an already registered unit in
     `package.cache` too, not only its `.conf` file.
@@ -616,6 +616,10 @@ When two writers add the same unit concurrently, one of them succeeds. For the
 other, `hc-pkg register` fails, as the unit is already registered; a writer
 placing `<unit-id>.conf` itself can use the variant of the rename that stops
 on a conflict (see [§ Appendix: atomic file operations](#appendix-atomic-file-operations)).
+
+`hc-pkg update` replaces any unit with the same package name and version. To
+register several instances of a package version side by side, a writer places
+the `.conf` files itself, as `cabal-install` does for its store.
 
 These are the mechanisms in use today. The only change required is that writers
 placing `.conf` files themselves name each file after its `id` field: Debian
