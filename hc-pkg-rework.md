@@ -321,6 +321,45 @@ file), which is a cost builds pay each time a unit is registered:
 
 ### Tools keep their own views
 
+We want to provide tools with a mechanism to efficiently answer their queries
+on package databases. But... which queries are those? Different tools make
+different queries, and new tools and new features call for new queries, so any
+interface or format designed up-front (even if informed by the queries tools
+make today) would need extending each time.
+
+Tools should therefore be put in the position the compiler is already in: able
+to derive their own view of the unit descriptions in a package database, in
+whatever form suits the queries they make, and to keep it up to date cheaply.
+That is, a tool must be able to:
+
+  - look up a unit description by unit id alone,
+  - find out which unit descriptions were added, replaced or removed since it
+    last looked,
+  - register a unit without disturbing other units or concurrent writers.
+
+Given the package database locations (as given by e.g. `ghc --print-global-package-db`),
+[GHC's package database layout](#ghcs-package-database-layout) already provides
+everything:
+
+  - each unit description is a file named after its unit id;
+  - unit description files are only ever added, replaced or removed as a
+    whole, so a change to the package database is a change to individual
+    files;
+  - each unit is its own file, placed atomically.
+
+(The one caveat is that some writers today do not name `.conf` files after their
+unit id; see [§ Registration](#registration).)
+
+Every view, including GHC's own `package.cache`, can then be kept up to date in
+the same way, by processing only the unit descriptions that have changed. For
+`package.cache`, this is what makes registration cheap. As unit description
+files already only change as a whole, `ghc-pkg recache` can do this today.
+
+All that's missing is to stabilise this layout so that tools can rely on it
+across compilers and compiler versions, instead of it being an implementation
+detail of GHC. `package.cache` is not part of it: it is GHC's own view, and
+remains private to it.
+
 ## Proposal
 
 We propose the following changes to
@@ -747,10 +786,8 @@ it is to adapt to the change); that's summarised in a separate table below.
     - **Cons**
 
       - One process invocation per query.
-      - Requires predicting which queries tools will want. This is not a
-        closed set known in advance, so any choice (informed by the queries
-        tools make today) is only a best effort, and every new kind of query
-        needs a change to every compiler's `hc-pkg`.
+      - Every new kind of query needs a change to every compiler's `hc-pkg`
+        (see [§ Tools keep their own views](#tools-keep-their-own-views)).
 
   - **A shared binary database format** (e.g. Apache Arrow, SQLite) that every
     tool reads directly.
@@ -767,6 +804,8 @@ it is to adapt to the change); that's summarised in a separate table below.
       - Requires every compiler and every tool to agree on a single
         binary format going into the future. Tools not written in Haskell need
         an implementation of it in their own language.
+      - A single format has to serve the queries of every tool
+        (see [§ Tools keep their own views](#tools-keep-their-own-views)).
       - Supporting concurrent writers comes at a price:
 
           - A columnar file format such as Arrow needs a great deal of machinery
