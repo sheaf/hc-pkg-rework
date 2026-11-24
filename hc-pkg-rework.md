@@ -1,4 +1,4 @@
-# A stable layout for package databases
+# Stabilise the package database layout
 
 ## Summary
 
@@ -20,8 +20,8 @@ Tools can then depend on this layout, enabling them to answer package database
 queries quickly from their own cached incremental views.
 
 GHC's layout has exactly the properties that tools need: we compared it with
-various [alternatives](#alternatives), and each requires more changes to
-compilers or existing tools, with none serving tools better overall.
+various [alternatives](#alternatives), each of which either requires more
+changes to compilers or existing tools, or serves tools less well.
 
 Existing tools keep working, with only minute changes for a few tools that write
 `.conf` files themselves (see [§ Writers](#writers)).
@@ -128,17 +128,18 @@ binary `package.cache` file that `ghc-pkg` regenerates each time the database
 changes.
 
 Since then, each unit description in a GHC package database has been a file
-at the root of the package database directory, named `<unit-id>.conf` after
-its unit id and in the syntax of `hc-pkg register`, so that a package database
-is keyed by unit id.
+at the root of the package database directory, in the syntax of
+`hc-pkg register`. `ghc-pkg` names each file `<unit-id>.conf` after its unit
+id, so that a package database is keyed by unit id.
 
 `ghc-pkg` changes a package database as follows:
 
-  - It only ever adds, replaces or removes a unit description file as a
-    whole: it writes a new description to a temporary file and renames it into
+  - It writes a new unit description to a temporary file and renames it into
     place, and removes one by deleting its file.
   - Without `--enable-multi-instance`, registering a unit also removes any unit
-    with the same package name and version (and instantiation).
+    with the same package name and version (and instantiation). This includes
+    an earlier description of the same unit, whose file is deleted before the
+    new one is written.
 
 Since GHC 7.2, GHC also allows paths in a unit description to begin with
 `${pkgroot}`, which stands for the directory containing the package database
@@ -362,13 +363,14 @@ different queries, and new tools and new features call for new queries, so any
 interface or format designed up-front (even if informed by the queries tools
 make today) would need extending each time.
 
-Tools should therefore be put in the position the compiler is already in: able
-to derive their own view of the unit descriptions in a package database, in
-whatever form suits the queries they make, and to keep it up to date cheaply.
-That is, a tool must be able to:
+Tools should therefore be put in the position the compiler is already in:
+able to read unit descriptions directly, either looking up the ones they need
+by unit id, or deriving their own view of a package database, in whatever form
+suits the queries they make, and keeping it up to date cheaply. That is, tools
+must be able to:
 
   - look up a unit description by unit id alone,
-  - find out which unit descriptions were added, replaced or removed since it
+  - find out which unit descriptions were added, replaced or removed since they
     last looked,
   - register a unit without disturbing other units or concurrent writers.
 
@@ -382,18 +384,30 @@ everything:
     files;
   - each unit is its own file, placed atomically.
 
-(The one caveat is that some writers today do not name `.conf` files after their
-unit id; see [§ Registration](#registration).)
+There are two caveats: some writers today do not name `.conf` files after
+their unit id (see [§ Registration](#registration)), and `ghc-pkg` itself does
+not yet uphold these properties in every case (see
+[§ Changes to `ghc-pkg`](#changes-to-ghc-pkg)).
 
 Every view, including GHC's own `package.cache`, can then be kept up to date in
-the same way, by processing only the unit descriptions that have changed. For
-`package.cache`, this is what makes registration cheap. As unit description
-files already only change as a whole, `ghc-pkg recache` can do this today.
+the same way, by processing only the unit descriptions that have changed.
 
 All that's missing is to stabilise this layout so that tools can rely on it
 across compilers and compiler versions, instead of it being an implementation
 detail of GHC. `package.cache` is not part of it: it is GHC's own view, and
 remains private to it.
+
+### Other changes to the specification
+
+Other parts of the original specification no longer fit how package databases
+are used, and are dropped:
+
+  - `hc-pkg expose` and `hc-pkg hide`: they change the description of a
+    registered unit. Mutating individual units in package databases has been
+    widely regarded as a
+    [bad move](https://well-typed.com/blog/2015/01/how-we-might-abolish-cabal-hell-part-2).
+  - The invariant that no two exposed packages expose a module with the same
+    name: clashes are instead reported by GHC when resolving import declarations.
 
 ## Proposal
 
@@ -720,11 +734,8 @@ Today, writes are slow because `ghc-pkg` needs to regenerate `package.cache`;
 with `recache` it is regenerated from scratch by re-parsing every `.conf` file.
 This is unnecessary: `ghc-pkg` could instead keep, in its own section of
 `package.cache`, the identity and change time of each unit description file it
-has processed, and re-parse only those that are new or changed. This is sound
-because unit description files only ever change as a whole, which already
-holds today: `ghc-pkg` can make `recache` incremental independently of this
-proposal, and the "status quo, but improved" alternative relies on it too. The
-numbers below measure this change.
+has processed, and re-parse only those that are new or changed. The numbers
+below measure this change.
 
 | Additional units | 1,000 | 2,000 | 4,000 | 8,000 | 16,000 |
 |---|---|---|---|---|---|
