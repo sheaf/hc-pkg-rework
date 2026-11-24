@@ -21,8 +21,8 @@ lays out the interface between Cabal and a Haskell compiler `hc`:
     some implementation-specific way; how it does so is not constrained by the
     Cabal."
 
-The specification has fallen behind practice. In particular, `dump` and `recache`,
-two `ghc-pkg` commands that build tools have long depended on, are not part of it.
+The specification has fallen behind practice. In particular, `recache`, a
+`ghc-pkg` command that build tools have long depended on, is not part of it.
 
 ## Current practice
 
@@ -126,8 +126,8 @@ requires reading information from the package database:
 ### Reading package databases
 
 GHC never goes through `hc-pkg`: it reads `package.cache` directly, in the form
-that suits it, and reads nothing else. It does not look at the `.conf` files,
-nor does it check whether `package.cache` is out of date with respect to them.
+that suits it. It does not parse the `.conf` files, nor does it check whether
+`package.cache` is out of date with respect to them.
 
 Other tools cannot do the same, as `package.cache` uses GHC's private format
 which can change across GHC versions. Theoretically, Cabal could query `hc-pkg`
@@ -734,7 +734,7 @@ it is to adapt to the change); that's summarised in a separate table below.
 | Alternative | Cost for `Cabal`, `ghc-pkg` | Cost for external tools to work | Cost for external tools to benefit |
 |-------------|-----------------------------|---------------------------------|------------------------------------|
 | Just improve `ghc-pkg recache` and Cabal's parser | `ghc-pkg` makes `recache` incremental. Cabal gets a faster parser for unit descriptions. | None. | None. |
-| Proposal | The above, and Cabal reads unit descriptions directly. `ghc-pkg` makes multi-instance the default and checks that unit ids match file names. | None. | Read `<unit-id>.conf` files directly. |
+| Proposal | The above, and Cabal reads unit descriptions directly. | None. | Read `<unit-id>.conf` files directly. |
 | Proposal, but with binary unit descriptions | The above, plus an implementation of the binary encoding (a new boot library), which `ghc-pkg` then uses to convert to and from the textual format. | Tools that write unit descriptions by hand must go through `hc-pkg register` or implement the encoding themselves. | As above, plus an implementation of the binary encoding. |
 | One directory per unit | As for the proposal, and Cabal installs build products into the unit's directory; `ghc-pkg` handles the new layout and `${unitroot}`. | Every tool that installs units must install them in the new layout. | Read `<unit-id>/unit.conf` files directly. |
 | `hc-pkg` providing selective queries textually | Cabal uses the new queries. `ghc-pkg` implements them, and changes how it stores package databases so that it can answer them cheaply. | None. | Use the new queries. |
