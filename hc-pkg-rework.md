@@ -39,19 +39,26 @@ changes. This `package.cache` file was a `Binary` encoding of Cabal's
 To avoid depending on `Cabal` (e.g. to avoid locking users of the `ghc` library
 into a single `Cabal` version), from GHC 7.10 the format changed: [GHC
 got its own type](https://gitlab.haskell.org/ghc/ghc/-/commit/27d6c089549a2ee815940e6630a54cb372bbbcd2) ([`GenericUnitInfo`/`DbUnitInfo`](https://gitlab.haskell.org/ghc/ghc/-/blob/5b841d824afba607de31f9dafae3afca9ce528b9/libraries/ghc-boot/GHC/Unit/Database.hs#L103-113) in `ghc-boot`),
-and the `package.cache` file has since had [two sections](https://gitlab.haskell.org/ghc/ghc/-/commit/8d7a1dcdbee47a980d0ecc8fa8e9336866a75d1b):
-one for GHC, and then the full dump of all `Binary`-encoded
-`InstalledPackageInfo` for `ghc-pkg`, with `ghc-pkg` being able to write both
-and convert between them.
-
-As a result, `package.cache` contains two sections, each private to the program
-that reads them:
+and the `package.cache` file has since had [two sections](https://gitlab.haskell.org/ghc/ghc/-/commit/8d7a1dcdbee47a980d0ecc8fa8e9336866a75d1b),
+both written by `ghc-pkg`, each private to the program that reads it:
 
   - GHC's section is defined by a type in `ghc-boot`, and is only readable by
     GHCs that ship with the same (or compatible) `ghc-boot`. Its layout has
     changed between GHC releases with no change to the file's version number.
   - `ghc-pkg`'s section is serialised using the `Binary InstalledPackageInfo`
     instance of the `Cabal-syntax` it was linked against.
+
+The `.conf` files themselves, from which `ghc-pkg recache` generates
+`package.cache`, are laid out as follows:
+
+  - Each unit description is a file `<unit-id>.conf` at the root of the
+    package database directory, in the syntax of `hc-pkg register`. As each
+    file is named after its unit id, a package database is keyed by unit id.
+  - A unit description file is only ever added, replaced or removed as a
+    whole: `ghc-pkg` writes a new description to a temporary file and renames
+    it into place, and removes one by deleting its file.
+  - Without `--enable-multi-instance`, registering a unit also removes any unit
+    with the same package name and version (and instantiation).
 
 ### Overview of package database interactions
 
@@ -148,9 +155,7 @@ approach:
   - `ghc-pkg recache` updates GHC's view of the database. This makes sense
     because each package database belongs to a single compiler, and it avoids
     GHC having to do any work at startup to figure out whether its view is
-    up to date. (The set of tools interacting with the package database is
-    open ended, so `ghc-pkg recache` needn't be in the business of
-    synchronising their own views.)
+    up to date.
 
 The problem with the second step is that, today, `ghc-pkg recache` regenerates
 `package.cache` from scratch, re-parsing every `.conf` file in the package
@@ -265,6 +270,8 @@ file), which is a cost builds pay each time a unit is registered:
   - Non-Haskell users (Bazel, nix, Buck2) should be able to adopt the proposal
     without particular difficulties, if they choose to do so.
 
+## Approach
+
 ### Letting tools keep their own view
 
 One way to meet these requirements would be to extend the interface of
@@ -288,8 +295,10 @@ its operational behaviour so that tools can rely on it across compilers and
 compiler versions, instead of it being an implementation detail of GHC.
 Every view, including GHC's own `package.cache`, can then be kept up to date in
 the same way, by processing only the unit descriptions that have changed.
+The set of tools interacting with the package database is open ended, so
+`ghc-pkg recache` needn't be in the business of synchronising their own views.
 
-## Where build products live
+### Where build products live
 
 The original Cabal specification places no constraint on where a unit's
 build products are: their locations are recorded in fields of the unit
@@ -310,10 +319,10 @@ This allows Haskell libraries to be installed according to different conventions
     for `cabal-install`'s store.
   - In-place units stay in the build tree, wherever the project happens to be.
 
-As build products need not be in the package database, a package database
-only needs to hold unit descriptions. Hence we propose to keep the database
-layout currently in use by GHC, in which each unit description is a single
-file. Giving each unit its own directory in a package database is discussed in
+As build products need not be in the package database, a package database only
+needs to hold unit descriptions. This means there is no need to go beyond the
+layout currently used by GHC, in which each unit description is a single file.
+Giving each unit its own directory in a package database is discussed in
 [§ Alternatives](#alternatives).
 
 ## Proposal
@@ -330,8 +339,11 @@ as follows:
     A unit description is represented on disk as a file `<unit-id>.conf`, where:
 
       - The value of the `id` field in `<unit-id>.conf` is exactly `<unit-id>`.
-      - The field/value pairs of a unit description are stored textually, in
-        the syntax used by `hc-pkg register` and `hc-pkg describe`.
+      - The field/value pairs of a unit description are stored as UTF-8 text,
+        in the field syntax of `.cabal` files (fields only, no sections; see
+        the [Cabal user guide](https://cabal.readthedocs.io/en/stable/cabal-package-description-file.html)).
+        This is the syntax accepted by `hc-pkg register` and produced by
+        `hc-pkg describe`.
 
   - A **package database** is a collection of unit descriptions, keyed by unit
     id.
@@ -439,7 +451,7 @@ with the same GHC, Cabal and units being queried as in
 
 The prototype contained the following work:
 
-  - **`hc-pkg recache`**, implemented as the proposal describes. It lists the
+  - **`ghc-pkg recache`**, made incremental. It lists the
     package database, compares the identity and change time of every
     `<unit-id>.conf` file with those it recorded in its own section of
     `package.cache`, and parses (with `Cabal`'s parser) only the unit
@@ -519,15 +531,15 @@ The numbers below reflect that.
 | `ghc-pkg register` | 180 ms | 381 ms | 741 ms | 1.52 s | 2.76 s |
 | write `.conf` file and call `ghc-pkg recache` | 646 ms | 1.27 s | 2.45 s | 5.16 s | 10.8 s |
 | **With incrementality** | | | | | |
-| `hc-pkg recache`, nothing changed | 6.6 ms | 11 ms | 21 ms | 33 ms | 70 ms |
-| Rename `<unit-id>.conf` into place, `hc-pkg recache` | 15 ms | 18 ms | 34 ms | 55 ms | 104 ms |
-| `hc-pkg unregister` | 11 ms | 18 ms | 34 ms | 51 ms | 107 ms |
+| `ghc-pkg recache`, nothing changed | 6.6 ms | 11 ms | 21 ms | 33 ms | 70 ms |
+| Rename `<unit-id>.conf` into place, `ghc-pkg recache` | 15 ms | 18 ms | 34 ms | 55 ms | 104 ms |
+| `ghc-pkg unregister` | 11 ms | 18 ms | 34 ms | 51 ms | 107 ms |
 
 The write protocol itself (write the unit description, rename it into place,
-call `hc-pkg recache`) is unchanged from today's; only `hc-pkg recache`
+call `ghc-pkg recache`) is unchanged from today's; only `ghc-pkg recache`
 changes.
 
-Note that `hc-pkg recache` could be further improved to avoid needing to
+Note that `ghc-pkg recache` could be further improved to avoid needing to
 perform a full filesystem scan.
 
 ## Alternatives
@@ -551,8 +563,8 @@ it is to adapt to the change); that's summarised in a separate table below.
 
       - Reads still go through `ghc-pkg dump`, at a cost which grows with the
         size of the package database, and which is paid each time a tool runs.
-      - Tools still have no means of keeping their own view of a package
-        database, as they cannot tell what has changed in it.
+      - Tools still cannot rely on the layout of package databases to keep
+        their own view, as it remains an implementation detail of GHC.
 
   - **One directory per unit**: place unit descriptions in `<db>/<unit-id>/unit.conf`,
     and insist that the unit's build products appear alongside in that folder.
@@ -612,7 +624,7 @@ it is to adapt to the change); that's summarised in a separate table below.
     - **Pros**
 
       - Very fast queries (e.g. the Cabal configure query with 16k additional
-        units could take 400µs instead of the proposal's 14ms).
+        units could take 400µs instead of the proposal's 15ms).
       - Whenever a unit is registered, the database is brought up to date for
         every tool at once.
 
