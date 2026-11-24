@@ -185,7 +185,8 @@ file), which is a cost builds pay each time a unit is registered:
     (Sub-linear registration, i.e. $o(n)$ in the size of the database, is not
     a hard requirement.)
 
-  - Writes can be concurrent and are atomic.
+  - Writes can be concurrent and are atomic: several builds may install units
+    into the same package database at once.
 
 #### Adoption
 
@@ -200,8 +201,8 @@ file), which is a cost builds pay each time a unit is registered:
     preferably keep working unchanged. Where one of them does need changes to
     keep working, the required change should be small.
 
-  - Non-Haskell users (Bazel, nix, Buck2) should be able to adopt the proposal
-    without particular difficulties, if they choose to do so.
+  - Tools not written in Haskell (Bazel, nix, Buck2) should be able to adopt the
+    proposal without particular difficulties, if they choose to do so.
 
 ## Approach
 
@@ -234,7 +235,8 @@ now covered in §3.3.
 expose or hide..." and "Hiding or exposing a package is an operation that can be
 performed, by `hc-pkg`, on any package.".
 
-**§3.1.3.**: remove.
+**§3.1.3.**: remove. The dependency checks are now covered in §3.3, and the
+check on module names is dropped.
 
 **§3.3.**: replace the first paragraph with
 
@@ -246,12 +248,13 @@ performed, by `hc-pkg`, on any package.".
 > as follows:
 >
 >   - A **unit id** is a textual identifier for a unit, containing only
->     alphanumeric characters and `.`, `_`, `+`, `-`.
+>     ASCII letters and digits and `.`, `_`, `+`, `-`.
 >
 >   - A **unit description** is a collection of field/value pairs describing a
 >     unit. It contains only one required field: `id`, its unit id. The units
 >     a unit depends on are those whose unit ids are listed in its `depends`
->     field.
+>     field. The meaning of each field, and of its absence, is defined by
+>     Cabal.
 >
 >     A unit description is represented on disk as a file `<unit-id>.conf`,
 >     where:
@@ -299,29 +302,34 @@ performed, by `hc-pkg`, on any package.".
 >     places or deletes `<unit-id>.conf` files directly is itself responsible
 >     for the dependencies of every unit remaining registered.
 >
->   - `hc-pkg register`, `hc-pkg update` and `hc-pkg recache` act on the last
->     package database in the stack (the "top" package database).
->     `hc-pkg unregister` removes the unit from the last package database in
->     the stack that contains it.
+>   - The changes to each unit description are totally ordered by
+>     [modification order](https://en.cppreference.com/w/cpp/atomic/memory_order#Modification_order).
 >
->   - The compiler sees a consistent view of the package database, which
 >     `hc-pkg register`, `hc-pkg update`, `hc-pkg unregister` and
->     `hc-pkg recache` bring up to date: once one of these operations has
->     completed, the compiler's view includes every change to the package
->     database that completed before the operation started. These commands can
->     be run at any time, by any tool, concurrently. `hc-pkg recache` is
->     idempotent.
+>     `hc-pkg recache` bring the compiler's view of the package database up to
+>     date. When one of these operations
+>     [happened before](https://en.wikipedia.org/wiki/Happened-before) an
+>     invocation of the compiler, that invocation sees the operation's own
+>     change (if any) and everything that happened before the operation,
+>     possibly superseded by changes that are later in modification order.
+>     These operations can be run by any tool, concurrently. `hc-pkg recache`
+>     is idempotent.
 
 **§3.3**: before the table, add
 
-> Each command operates on a package database stack, given by the flags
-> `--global`, `--user` and `--package-db=<dir>`, each of which adds
-> respectively the global package database, the user package database, or the
-> package database in the directory `dir` to the top of the stack, in the
-> order given. If none of these flags are given, the stack is the global package
-> database followed by the user package database, except for `hc-pkg register`,
-> `hc-pkg update` and `hc-pkg recache`, for which it is the global package
-> database alone.
+> Each command operates on a package database stack, which consists of the
+> global package database, then the user package database, then, for each flag
+> `--package-db=<dir>` in the order given, the package database in the
+> directory `dir`.
+>
+> The flags `--global`, `--user` and `--package-db=<dir>` also name the
+> package databases that a command acts on. Commands that only read
+> (`hc-pkg list`, `hc-pkg describe`, `hc-pkg field`) consider the named
+> package databases, or the whole stack if none is named. `hc-pkg register`,
+> `hc-pkg update` and `hc-pkg recache` act on the last named package database,
+> or on the global package database if none is named. `hc-pkg unregister` acts
+> on the last package database that contains the unit, among the named package
+> databases, or the whole stack if none is named.
 
 **§3.3, Table 1.** Remove the rows for `hc-pkg expose` and `hc-pkg hide`.
 Replace `hc-pkg register {filename | -} [--user | --global]` with
@@ -332,7 +340,7 @@ Replace `hc-pkg register {filename | -} [--user | --global]` with
 
 Change the description of `hc-pkg list` to
 
-> List all registered units in the stack (both hidden and exposed).
+> List all registered units in the stack.
 
 Add the following rows:
 
@@ -360,9 +368,6 @@ Add the following rows:
 
 ## Impact
 
-As the proposal writes down current practice, most of its impact lies in what
-tools may now rely on.
-
 ### Changes to `ghc-pkg`
 
 ### Writers
@@ -377,10 +382,16 @@ interrupted before calling `hc-pkg recache`,
 the change is in the package database but not yet visible to the compiler; any
 tool may call `hc-pkg recache` to bring the compiler's view up to date.
 
+When two writers add the same unit concurrently, one of them succeeds. For the
+other, `hc-pkg register` fails, as the unit is already registered; a writer
+placing `<unit-id>.conf` itself can use the variant of the rename that stops
+on a conflict (see [§ Appendix: atomic file operations](#appendix-atomic-file-operations)).
+
 These are the mechanisms in use today. The only change required is that writers
 placing `.conf` files themselves name each file after its `id` field: Debian
-and Fedora name some files `<name>-<version>.conf`, and Bazel's `rules_haskell`
-writes `.conf` files with no `id` field for C libraries.
+names its files `<name>-<version>.conf`, as does Fedora for packages with a
+single library, and Bazel's `rules_haskell` writes `.conf` files with no `id`
+field for C libraries.
 
 ### Readers
 
@@ -389,8 +400,13 @@ added, replaced or removed as a whole, a reader can tell **whether** anything
 changed from the modification time of the database directory, and **what**
 changed from the identity and change time of each file.
 
-Readers expand `${pkgroot}` themselves, from the location of the package
-database.
+A reader finds the directories of the package databases in a stack with
+`hc-pkg path`, and resolves shadowing between them by unit id itself. A file
+that disappears between listing the database directory and reading it has been
+removed.
+
+Readers expand `${pkgroot}` themselves, in every field whose value is a path,
+from the location of the package database.
 
   - Cabal reads unit descriptions directly, instead of calling `ghc-pkg dump`,
     and keeps no view of its own: given its dependencies by unit id (as
@@ -488,9 +504,11 @@ Today, writes are slow because `ghc-pkg` needs to regenerate `package.cache`;
 with `recache` it is regenerated from scratch by re-parsing every `.conf` file.
 This is unnecessary: `ghc-pkg` could instead keep, in its own section of
 `package.cache`, the identity and change time of each unit description file it
-has processed, and re-parse only those that are new or changed. This needs no
-change to the layout or to the specification, so `ghc-pkg` could do it today.
-The numbers below reflect that.
+has processed, and re-parse only those that are new or changed. This is sound
+because unit description files only ever change as a whole, which already
+holds today: `ghc-pkg` can make `recache` incremental independently of this
+proposal, and the "status quo, but improved" alternative relies on it too. The
+numbers below measure this change.
 
 | Additional units | 1,000 | 2,000 | 4,000 | 8,000 | 16,000 |
 |---|---|---|---|---|---|
@@ -545,10 +563,15 @@ it is to adapt to the change); that's summarised in a separate table below.
 
     - **Cons**
 
+      - Build products need not be in the package database
+        (see [§ Registration](#registration)), so a package database
+        only needs to hold unit descriptions, which the current layout does
+        with a single file each.
       - Build products can only stay where installers put them (read-only
         system directories, nix store paths, build trees for in-place units) if
         a unit's directory may be a symlink, but at that point we're not really
-        any better off than individual `<unit-id>.conf` files.
+        any better off than individual `<unit-id>.conf` files. Otherwise, we
+        would need every tool that installs units to adapt.
       - Replacing or removing a unit is no longer atomic: a directory cannot
         be renamed over a non-empty one or deleted atomically, and on Windows
         it cannot be renamed while its files are in use.
@@ -582,8 +605,10 @@ it is to adapt to the change); that's summarised in a separate table below.
     - **Cons**
 
       - One process invocation per query.
-      - Requires predicting which queries tools will want; every new kind
-        of query needs a change to every compiler's `hc-pkg`.
+      - Requires predicting which queries tools will want. This is not a
+        closed set known in advance, so any choice (informed by the queries
+        tools make today) is only a best effort, and every new kind of query
+        needs a change to every compiler's `hc-pkg`.
 
   - **A shared binary database format** (e.g. Apache Arrow, SQLite) that every
     tool reads directly.
@@ -598,7 +623,8 @@ it is to adapt to the change); that's summarised in a separate table below.
     - **Cons**
 
       - Requires every compiler and every tool to agree on a single
-        binary format going into the future.
+        binary format going into the future. Tools not written in Haskell need
+        an implementation of it in their own language.
       - Supporting concurrent writers comes at a price:
 
           - A columnar file format such as Arrow needs a great deal of machinery
@@ -611,8 +637,8 @@ it is to adapt to the change); that's summarised in a separate table below.
 | Alternative | Cost for `Cabal`, `ghc-pkg` | Cost for external tools to work | Cost for external tools to benefit |
 |-------------|-----------------------------|---------------------------------|------------------------------------|
 | Just improve `ghc-pkg recache` and Cabal's parser | `ghc-pkg` makes `recache` incremental. Cabal gets a faster parser for unit descriptions. | None. | None. |
-| Proposal | The above, and Cabal reads unit descriptions directly. | None. | Read `<unit-id>.conf` files directly. |
-| Proposal, but with binary unit descriptions | The above, plus an implementation of the binary encoding (a new boot library), which `ghc-pkg` then uses to convert to and from the textual format. | Tools that write unit descriptions by hand must go through `hc-pkg register` or implement the encoding themselves. | As above, plus an implementation of the binary encoding. |
+| Proposal | The above, and Cabal reads unit descriptions directly; `ghc-pkg` makes the changes listed in [§ Changes to `ghc-pkg`](#changes-to-ghc-pkg). | Debian and Fedora name `.conf` files after the unit id; Bazel's `rules_haskell` gives the `.conf` files it writes for C libraries an `id` field. | Read `<unit-id>.conf` files directly. |
+| Proposal, but with binary unit descriptions | The above, plus an implementation of the binary encoding (a new boot library), which `ghc-pkg` then uses to convert to and from the textual format. | As above, and tools that write unit descriptions by hand must go through `hc-pkg register` or implement the encoding themselves. | As above, plus an implementation of the binary encoding. |
 | One directory per unit | As for the proposal, and Cabal installs build products into the unit's directory; `ghc-pkg` handles the new layout and `${unitroot}`. | Every tool that installs units must install them in the new layout. | Read `<unit-id>/unit.conf` files directly. |
 | `hc-pkg` providing selective queries textually | Cabal uses the new queries. `ghc-pkg` implements them, and changes how it stores package databases so that it can answer them cheaply. | None. | Use the new queries. |
 | `hc-pkg` providing selective queries via binary | As above, plus an implementation of the binary wire format (a new boot library). | None. | Use the new queries, with an implementation of the binary wire format. |
