@@ -517,7 +517,9 @@ Writers add or replace a unit description either with `hc-pkg register` or
 `hc-pkg update`, or by renaming a `<unit-id>.conf` file into place from the
 same filesystem and then calling `hc-pkg recache`. They remove one either with
 `hc-pkg unregister`, or by deleting its `<unit-id>.conf` file and then calling
-`hc-pkg recache`. If a writer is interrupted before calling `hc-pkg recache`,
+`hc-pkg recache` (see [§ Appendix: atomic file operations](#appendix-atomic-file-operations)
+for how to do this atomically on POSIX and on Windows). If a writer is
+interrupted before calling `hc-pkg recache`,
 the change is in the package database but not yet visible to the compiler; any
 tool may call `hc-pkg recache` to bring the compiler's view up to date.
 
@@ -778,3 +780,79 @@ it is to adapt to the change); that's summarised in a separate table below.
 | `hc-pkg` providing selective queries textually | Cabal uses the new queries. `ghc-pkg` implements them, and changes how it stores package databases so that it can answer them cheaply. | None. | Use the new queries. |
 | `hc-pkg` providing selective queries via binary | As above, plus an implementation of the binary wire format (a new boot library). | None. | Use the new queries, with an implementation of the binary wire format. |
 | Common binary database format | Both rely on a new boot library that implements the format and queries on it. `ghc-pkg` creates the database and keeps it up to date. | None. | Use an implementation of the format, in their own language. |
+
+## Appendix: atomic file operations
+
+This appendix describes how a writer can atomically place and remove
+`<unit-id>.conf` files, on POSIX systems and on Windows. It is not part of the
+specification.
+
+To add or replace a unit description:
+
+  1. Write the unit description to a temporary file in the package database
+     directory, under a name that does not end in `.conf` (e.g.
+     `<unit-id>.conf.tmp-<random>`).
+  2. Optionally, flush the file to disk: `fsync` on POSIX, `FlushFileBuffers`
+     on Windows.
+  3. Rename the temporary file to `<unit-id>.conf`.
+
+     Two variants: one allows replacing a unit description:
+
+       - on POSIX, with `rename`;
+       - on Windows, by opening the temporary file with `DELETE` access and
+         calling `SetFileInformationByHandle` with `FileRenameInfoEx` and the
+         flags `FILE_RENAME_FLAG_REPLACE_IF_EXISTS | FILE_RENAME_FLAG_POSIX_SEMANTICS`
+         (Windows 10 1607 and later)
+
+     and one stops in case of a conflict:
+
+      - on POSIX, with `renameat2` and `RENAME_NOREPLACE`, or with `link`
+        followed by removing the temporary file;
+      - on Windows, with `MoveFileExW` without `MOVEFILE_REPLACE_EXISTING`.
+
+  4. Optionally, on POSIX, flush the package database directory to disk.
+  5. Call `hc-pkg recache`.
+
+To remove a unit description:
+
+  1. Remove `<unit-id>.conf`:
+       - on POSIX, with `unlink`;
+       - on Windows, by opening the file with `DELETE` access and calling
+         `SetFileInformationByHandle` with `FileDispositionInfoEx` and the
+         flags `FILE_DISPOSITION_FLAG_DELETE | FILE_DISPOSITION_FLAG_POSIX_SEMANTICS`
+         (Windows 10 1607 and later).
+  2. Optionally, on POSIX, flush the package database directory to disk.
+  3. Call `hc-pkg recache`.
+
+On Windows, readers must open `.conf` files with `FILE_SHARE_READ | FILE_SHARE_DELETE`.
+
+### Explanation
+
+Writing a file in place is not atomic (concurrent readers may see a partially
+written file). Renaming a file into place is atomic, on POSIX and on Windows,
+but only within a single file system.
+
+Flushing to disk only matters for durability across a crash or power loss;
+concurrent readers see the complete file either way.
+
+`renameat2` with `RENAME_NOREPLACE` is not supported by all file systems, in
+which case `link` can be used instead, on file systems that support hard links.
+Where neither is available, writers can fall back to replacing.
+
+On Windows, `MoveFileExW` with `MOVEFILE_REPLACE_EXISTING` fails whenever
+any other process has the target open
+([MS-FSA](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-fsa/87f86c9b-6c2a-4803-84b7-131a74a434fa)),
+and [`ReplaceFileW`](https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-replacefilew)
+is not atomic. `MoveFileExW` without `MOVEFILE_REPLACE_EXISTING` fails if
+the target exists, but is not documented as atomic against another process
+creating the same name concurrently.
+A rename or deletion with POSIX semantics succeeds even while readers have the
+target open, as long as they opened it with `FILE_SHARE_DELETE`. Where POSIX
+semantics are unavailable (e.g. FAT, or on Windows before 10 1607), only
+`MoveFileExW` is available, which must then be retried while the target is in use.
+
+On Windows, [`DeleteFileW`](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-deletefilew) may leave the name in place until the last handle to the
+file is closed, during which no new file can be created under that name. A
+deletion with POSIX semantics removes the name immediately. Where POSIX
+semantics are unavailable, a writer can instead first rename the file to a
+unique name that does not end in `.conf`, and then delete it with `DeleteFileW`.
