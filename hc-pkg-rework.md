@@ -11,14 +11,13 @@ The specification has fallen behind practice: it only lets tools read unit
 descriptions through the compiler's `hc-pkg` program, so tools such as Cabal end
 up reading every unit description in a package database each time they run,
 which becomes dramatically slow as package databases grow. Various tools have
-also come to rely on how GHC lays out package databases on disk, which the
-specification leaves to each compiler.
+also come to rely on how GHC lays out package databases on disk, even though 
+the specification leaves the choice of layout to individual compilers.
 
 This proposal formalises GHC's current layout and its properties as the
 specification of how to store Haskell package databases on disk.
 Tools can then depend on this layout, enabling them to answer package database
 queries quickly from their own cached incremental views.
-
 GHC's layout has exactly the properties that tools need: we compared it with
 various [alternatives](#alternatives), each of which either requires more
 changes to compilers or existing tools, or serves tools less well.
@@ -87,13 +86,13 @@ another library `p`. Today, that works as follows:
      database at all (see [`--promised-dependency`](https://cabal.readthedocs.io/en/latest/setup-commands.html#cmdoption-runhaskell-Setup.hs-configure-promised-dependency)).
 
      Other pieces of information are needed only for particular features. For
-     example, `p`'s exposed modules list is needed for module re-exports, mixins
+     example, `p`'s exposed modules list is needed for module re-exports, mixins,
      and Backpack.
 
   4. Build `q`.
 
      Cabal only needs to know a few things about `p` at this stage, such as its
-     include and library paths (e.g. to run preprocessors or `RPATH`
+     include and library paths (e.g. to run preprocessors, or for `RPATH`
      calculation).
 
      Then Cabal invokes a Haskell compiler to build `q`'s Haskell modules,
@@ -115,8 +114,8 @@ requires reading information from the package database:
 
 | Units selected by | Question | Asked by |
 |---|---|---|
-| Unit id | What is this unit's version? | Cabal |
-| Unit ids and their dependencies | What do I need to build against these units? | `cabal-install`, Cabal, the compiler |
+| Unit id | What is this unit's version? What modules does it expose? ... | Cabal |
+| Unit ids and their dependencies | How do I link against these units? | `cabal-install`, Cabal, the compiler |
 | Package name | Which units provide this package, and what do they depend on? | `cabal-install`'s solver |
 | Module name | Which units expose this module? | the compiler |
 
@@ -134,7 +133,7 @@ at the root of the package database directory, in the syntax of
 `hc-pkg register`. `ghc-pkg` names each file `<unit-id>.conf` after its unit
 id, so that a package database is keyed by unit id.
 
-`ghc-pkg` changes a package database as follows:
+`ghc-pkg` makes changes to a package database as follows:
 
   - It writes a new unit description to a temporary file and renames it into
     place, and removes one by deleting its file.
@@ -168,11 +167,10 @@ GHC never goes through `hc-pkg`: it reads `package.cache` directly, in the form
 that suits it. It does not parse the `.conf` files, nor does it check whether
 `package.cache` is out of date with respect to them.
 
-Other tools cannot do the same, as `package.cache` uses GHC's private format
-which can change across GHC versions. Theoretically, Cabal could query `hc-pkg`
-one unit at a time, but that means one process invocation per unit; moreover
-`ghc-pkg` today is not very efficient at answering repeated queries of this
-nature.  
+Other tools cannot do the same, as `package.cache` uses GHC's private format.
+Theoretically, Cabal could query `hc-pkg` one unit at a time, but that means one
+process invocation per unit; moreover `ghc-pkg` today is not very efficient at
+answering repeated queries of this nature.  
 In practice, Cabal asks for the unit descriptions of all units in the package
 database at once using `ghc-pkg dump`, and then goes from there. `cabal-install`
 does the same, reading all unit descriptions at once to build up its own
@@ -181,8 +179,8 @@ each package database with `ghc-pkg dump`.
 
 All three do so each time they run: `ghc-pkg` renders every unit description as
 text, the tool parses that text back, and the result is discarded when the tool
-exits. A tool could not keep it for its next run in any case, as it has no way
-to know whether the package database changed in the meantime.
+exits. They can't meaningfully keep this result, as they have no way to keep
+track of what changed in the package database since they last ran.
 
 ### Registration
 
@@ -193,12 +191,12 @@ package database and calling `ghc-pkg recache`.
 | Tool | Registration | Unregistration | Name of unit description file |
 |---|---|---|---|
 | `cabal-install` | Store: place `.conf` file, `ghc-pkg recache`<br>In-place units: `ghc-pkg update` | None | `<unit-id>.conf` |
-| Cabal's `Setup register` | `ghc-pkg register`/`update` | `ghc-pkg unregister` (`Setup unregister`) | N/A |
+| Cabal: `Setup register` | `ghc-pkg register`/`update` | `ghc-pkg unregister` (`Setup unregister`) | N/A |
 | Debian, Fedora, Gentoo | Package manager places `.conf` file, then `ghc-pkg recache` | Package manager removes `.conf` file, then `ghc-pkg recache` | Debian: `<name>-<version>.conf`<br>Fedora: `<name>-<version>.conf` (packages with a single library), `<unit-id>.conf` (otherwise)<br>Gentoo: `<unit-id>.conf` |
 | Arch | `ghc-pkg update` (via `Setup register --gen-script`) | `ghc-pkg unregister` (via `Setup unregister --gen-script`) | N/A |
 | nix | Place `.conf` file, `ghc-pkg recache` | None | `<unit-id>.conf` |
 | Bazel (`rules_haskell`) | Place `.conf` file, `ghc-pkg recache` | None | `<unit-id>.conf` |
-| Stack | Cabal's `Setup register` | Remove `.conf` file, `ghc-pkg recache` | N/A |
+| Stack | `Setup register` | Remove `.conf` file, `ghc-pkg recache` | N/A |
 | Hadrian | `ghc-pkg register`/`update` | `ghc-pkg unregister` | N/A |
 | Buck2 | `ghc-pkg register` | None | N/A |
 
@@ -539,7 +537,7 @@ Replace `hc-pkg register {filename | -} [--user | --global]` with
 > Register the unit using the specified unit description, whose syntax is given
 > in Section 3.4. Fails if a unit with the same unit id is already registered.
 
-Change the description of `hc-pkg list` to
+Change the description of `hc-pkg list` to:
 
 > List all registered units in the stack.
 
@@ -634,9 +632,9 @@ Readers can read `<unit-id>.conf` files directly. Since files are only ever
 added, replaced or removed as a whole, a reader can tell **whether** anything
 changed from the modification time of the database directory, and **what**
 changed from the identity and change time of each file.
-NB: as timestamps have a limited resolution, a reader should only record a
-modification time that is at least one tick old when it looks (otherwise, a new
-modification may happen within the same tick).
+NB: as timestamps have a limited resolution, a reader should only record one
+that is at least one tick old when it looks (otherwise, a new modification may
+happen within the same tick).
 
 A reader finds the directories of the package databases in a stack with
 `hc-pkg path`, and resolves shadowing between them by unit id itself. A file
@@ -646,18 +644,17 @@ removed.
 Readers expand `${pkgroot}` themselves, in every field whose value is a path,
 from the location of the package database.
 
-  - Cabal reads unit descriptions directly, instead of calling `ghc-pkg dump`,
-    and keeps no view of its own: given its dependencies by unit id (as
-    `cabal-install`, Stack and nix do), it reads only the unit descriptions of
-    those units and of their transitive dependencies, each found by its unit id.
-    (When dependencies are only given by package name, it has to read every unit
-    description instead.)
+Cabal keeps using `hc-pkg` as it does today for compilers that do not
+implement the proposal. For compilers that do implement the proposal, Cabal
+reads unit descriptions directly, instead of calling `ghc-pkg dump`,
+and keeps no view of its own: given its dependencies by unit id (as
+`cabal-install`, Stack and nix do), it reads only the unit descriptions of
+those units and of their transitive dependencies, each found by its unit id.
+(When dependencies are only given by package name, it has to read every unit
+description instead.)
 
-    Cabal keeps using `hc-pkg` as it does today for compilers that do not
-    implement the proposal.
-
-  - `cabal-install` keeps its own view of each package database, in a format of
-    its choosing, and brings it up to date on each run.
+`cabal-install` keeps its own view of each package database, in a format of
+its choosing, and brings it up to date on each run.
 
 ### Haskell compilers
 
@@ -688,7 +685,7 @@ The prototype contained the following work:
         time of each unit description file),
       - an index of the units by package name,
       - the modification time of the package database directory when the view
-        was made, so that a single `stat` can be used to check staleness.
+        was made.
     For building or updating the view, we used `Cabal`'s parser but also a much
     faster plain-syntax parser that skips fields it doesn't need (by looking at
     line starts) and keeps the fields it wants as slices of the input.
@@ -697,7 +694,6 @@ The prototype contained the following work:
 
 The main issue with the status quo is that lookups require loading the whole
 database, and this work is repeated due to lack of incrementality.
-
 The proposal addresses this by allowing tools to directly browse the package
 database (giving `Cabal` the ability to look up by unit id directly), and by
 providing proper incrementality so that tools can update their own views of the
@@ -763,7 +759,7 @@ perform a full filesystem scan.
 
 ## Alternatives
 
-Here are some alternatives we considered. The bullet points below do not
+Here are some alternatives we considered. The following bullet points do not
 mention the cost to external tools (e.g. whether they break and how expensive
 it is to adapt to the change); that's summarised in a separate table below.
 
@@ -810,19 +806,7 @@ it is to adapt to the change); that's summarised in a separate table below.
         be renamed over a non-empty one or deleted atomically, and on Windows
         it cannot be renamed while its files are in use.
 
-  - The proposal, but with a **binary encoding for individual unit descriptions** (e.g. CBOR).
-
-    - **Pros**
-
-      - Faster to decode individual unit descriptions, and easier to only
-        read the fields that are needed while skipping the rest.
-
-    - **Cons**
-
-      - Two formats co-exist, as the textual interface to `hc-pkg` would be
-        preserved to avoid breaking existing tools.
-
-  - **Extend `hc-pkg` with selective queries**, optionally with a binary wire
+  - **Extend `hc-pkg` with selective queries**
     format.
 
     - **Pros**
@@ -856,7 +840,7 @@ it is to adapt to the change); that's summarised in a separate table below.
 
       - Requires every compiler and every tool to agree on a single
         binary format going into the future. Tools not written in Haskell need
-        an implementation of it in their own language.
+        their own implementation of it.
       - A single format has to serve the queries of every tool
         (see [§ Tools keep their own views](#tools-keep-their-own-views)).
       - Supporting concurrent writers comes at a price:
@@ -870,12 +854,10 @@ it is to adapt to the change); that's summarised in a separate table below.
 
 | Alternative | Cost for `Cabal`, `ghc-pkg` | Cost for external tools to work | Cost for external tools to benefit |
 |-------------|-----------------------------|---------------------------------|------------------------------------|
-| Just improve `ghc-pkg recache` and Cabal's parser | `ghc-pkg` makes `recache` incremental. Cabal gets a faster parser for unit descriptions. | None. | None. |
+| Just improve `ghc-pkg recache` and Cabal's parser | `ghc-pkg` makes `recache` incremental, and Cabal implements a faster parser for unit descriptions. | None. | None. |
 | Proposal | The above, and Cabal reads unit descriptions directly; `ghc-pkg` makes the changes listed in [§ Changes to `ghc-pkg`](#changes-to-ghc-pkg). | Debian and Fedora name `.conf` files after the unit id; Bazel's `rules_haskell` gives the `.conf` files it writes for C libraries an `id` field. | Read `<unit-id>.conf` files directly. |
-| Proposal, but with binary unit descriptions | The above, plus an implementation of the binary encoding (a new boot library), which `ghc-pkg` then uses to convert to and from the textual format. | As above, and tools that write unit descriptions by hand must go through `hc-pkg register` or implement the encoding themselves. | As above, plus an implementation of the binary encoding. |
 | One directory per unit | As for the proposal, and Cabal installs build products into the unit's directory; `ghc-pkg` handles the new layout and `${unitroot}`. | Every tool that installs units must install them in the new layout. | Read `<unit-id>/unit.conf` files directly. |
-| `hc-pkg` providing selective queries textually | Cabal uses the new queries. `ghc-pkg` implements them, and changes how it stores package databases so that it can answer them cheaply. | None. | Use the new queries. |
-| `hc-pkg` providing selective queries via binary | As above, plus an implementation of the binary wire format (a new boot library). | None. | Use the new queries, with an implementation of the binary wire format. |
+| `hc-pkg` provides selective queries | Cabal uses the new queries. `ghc-pkg` implements them, and changes how it stores package databases so that it can answer them cheaply. | None. | Use the new queries. |
 | Common binary database format | Both rely on a new boot library that implements the format and queries on it. `ghc-pkg` creates the database and keeps it up to date. | None. | Use an implementation of the format, in their own language. |
 
 ## Appendix: atomic file operations
