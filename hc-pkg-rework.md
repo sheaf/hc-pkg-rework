@@ -327,62 +327,147 @@ Giving each unit its own directory in a package database is discussed in
 
 ## Proposal
 
-A package database is specific to a given Haskell compiler. It is specified
-as follows:
+We propose the following changes to
+[§3 of the Cabal specification](https://www.haskell.org/cabal/proposal/x272.html),
+phrased in terms of units and unit descriptions. Passages not listed here are
+unchanged.
 
-  - A **unit id** is a textual identifier for a unit, containing only
-    alphanumeric characters and `.`, `_`, `+`, `-`.
+**§3.1**: replace the third bullet point with
 
-  - A **unit description** is a collection of field/value pairs describing a
-    unit. It contains only one required field: `id`, its unit id.
+> - *Registering the unit*: telling the compiler about the existence of the
+>   unit, and where its files are. To register the unit one uses a
+>   compiler-specific program `hc-pkg` (i.e. `ghc-pkg`, `hugs-pkg` etc),
+>   either by passing it the unit description (`hc-pkg register`), or by
+>   placing the unit description into a package database and then invoking
+>   `hc-pkg recache` (Section 3.3). The format of a unit description is given
+>   in Section 3.4.
+>
+> Units are registered in a package database by unit id. In particular, this
+> ensures that multiple versions of a given package can be registered.
 
-    A unit description is represented on disk as a file `<unit-id>.conf`, where:
+**§3.1.1.**: remove "User packages *shadow* global packages...". Shadowing is
+now covered in §3.3.
 
-      - The value of the `id` field in `<unit-id>.conf` is exactly `<unit-id>`.
-      - The field/value pairs of a unit description are stored as UTF-8 text,
-        in the field syntax of `.cabal` files (fields only, no sections; see
-        the [Cabal user guide](https://cabal.readthedocs.io/en/stable/cabal-package-description-file.html)).
-        This is the syntax accepted by `hc-pkg register` and produced by
-        `hc-pkg describe`.
+**§3.1.2.**: remove "The registration program `hc-pkg` provides operations to
+expose or hide..." and "Hiding or exposing a package is an operation that can be
+performed, by `hc-pkg`, on any package.".
 
-  - A **package database** is a collection of unit descriptions, keyed by unit
-    id.
+**§3.1.3.**: remove.
 
-    A package database is represented on disk as a directory. Its unit
-    descriptions are the `<unit-id>.conf` files at its root.
+**§3.3.**: replace the first paragraph with
 
-  - A **package database stack** is an ordered list of package databases. A unit
-    description in a later database shadows one with the same unit id in an
-    earlier database.
-    
-    TODO: default stack, and which database `hc-pkg` writes to by default.
+> Registering a unit with a compiler records its unit description in a package
+> database, as specified below. Much of a unit description is independent of
+> the compiler, but it may also include compiler-specific fields.
+>
+> A package database is specific to a given Haskell compiler. It is specified
+> as follows:
+>
+>   - A **unit id** is a textual identifier for a unit, containing only
+>     alphanumeric characters and `.`, `_`, `+`, `-`.
+>
+>   - A **unit description** is a collection of field/value pairs describing a
+>     unit. It contains only one required field: `id`, its unit id. The units
+>     a unit depends on are those whose unit ids are listed in its `depends`
+>     field.
+>
+>     A unit description is represented on disk as a file `<unit-id>.conf`,
+>     where:
+>
+>       - The value of the `id` field in `<unit-id>.conf` is exactly
+>         `<unit-id>`.
+>       - The field/value pairs of a unit description are stored in the syntax
+>         given in Section 3.4.
+>
+>   - A **package database** is a collection of unit descriptions, keyed by
+>     unit id.
+>
+>     A package database is represented on disk as a directory. Its unit
+>     descriptions are the `<unit-id>.conf` files at its root.
+>
+>     Within unit descriptions, a value that is a path may begin with
+>     `${pkgroot}`. `${pkgroot}` stands for the file path of the directory
+>     containing the package database directory.
+>
+>   - A **package database stack** is an ordered list of package databases. A
+>     unit description in a later database shadows one with the same unit id
+>     in an earlier database.
+>
+> Operations on package databases are specified as follows:
+>
+>   - A package database changes only by the following operations, each of
+>     which is atomic:
+>
+>       - **adding** a unit description,
+>       - **replacing** a unit description, as a whole, with one that has the
+>         same unit id,
+>       - **removing** a unit description.
+>
+>     Adding and replacing are performed by atomically placing a
+>     `<unit-id>.conf` file, or by `hc-pkg register`/`hc-pkg update`.
+>     Removing is performed by `hc-pkg unregister`. `hc-pkg register` and
+>     `hc-pkg update` change no other unit description.
+>
+>     `hc-pkg register` and `hc-pkg update` check that every unit that the new
+>     unit depends on is registered, in that package database or in an earlier
+>     package database of the stack. `hc-pkg unregister` checks that no unit in
+>     that package database depends on the unit being removed.
+>
+>   - `hc-pkg register`, `hc-pkg update`, `hc-pkg unregister` and
+>     `hc-pkg recache` act on the last package database in the stack (the
+>     "top" package database).
+>
+>   - The compiler sees a consistent view of the package database, which
+>     `hc-pkg register`, `hc-pkg update`, `hc-pkg unregister` and
+>     `hc-pkg recache` bring up to date: once one of these operations has
+>     completed, the compiler's view includes every change to the package
+>     database that completed before the operation started. These commands can
+>     be run at any time, by any tool, concurrently. `hc-pkg recache` is
+>     idempotent.
 
-Operations on package databases are specified as follows:
+**§3.3**: before the table, add
 
-  - A package database changes only by the following operations, each of
-    which is atomic:
+> Each command operates on a package database stack, given by the flags
+> `--global`, `--user` and `--package-db=<dir>`, each of which adds
+> respectively the global package database, the user package database, or the
+> package database in the directory `dir` to the top of the stack, in the
+> order given. If none of these flags are given, the stack is the global package
+> database followed by the user package database.
 
-      - **adding** a unit description,
-      - **replacing** a unit description, as a whole, with one that has the
-        same unit id,
-      - **removing** a unit description.
+**§3.3, Table 1.** Remove the rows for `hc-pkg expose` and `hc-pkg hide`.
+Replace `hc-pkg register {filename | -} [--user | --global]` with
+`hc-pkg register {filename | -}`, changing its description to
 
-    Adding and replacing are performed by atomically placing a
-    `<unit-id>.conf` file, or by `hc-pkg register`/`hc-pkg update`.
-    Removing is performed by `hc-pkg unregister`.
+> Register the unit using the specified unit description, whose syntax is given
+> in Section 3.4. Fails if a unit with the same unit id is already registered.
 
-  - Writes to a package database stack write to the last package database in
-    the stack (the "top" package database).
+Change the description of `hc-pkg list` to
 
-  - The compiler sees a consistent view as given by the last completed
-    `hc-pkg register`, `hc-pkg update`, `hc-pkg unregister` or
-    `hc-pkg recache` operation. These commands can be run at any time, by any
-    tool, concurrently. `hc-pkg recache` is idempotent.
+> List all registered units in the stack (both hidden and exposed).
 
-TODO
+Add the following rows:
 
-  - `${pkgroot}`
-  - `hc-pkg` interface for saying where a DB is on disk
+| | |
+|---|---|
+| `hc-pkg update {filename \| -}` | Register the unit using the specified unit description, replacing any unit description with the same unit id. |
+| `hc-pkg recache` | Bring the compiler's view of the package database up to date. |
+| `hc-pkg path` | Print the directory of each package database in the stack, one per line, in stack order, whether or not the directory exists. |
+
+**§3.3, after Table 1.**: replace the whole paragraph with
+
+> A `<pkg>` argument can be a package ID, such as "`hunit-2.3`", or just a package
+> name, such as "`hunit`". With the `--unit-id` flag, it is a unit id instead.
+> The command applies to every unit matching the argument.
+
+**§3.4.**:
+
+> # Syntax of unit descriptions
+>
+> The field/value pairs of a unit description are stored as UTF-8 text, in the
+> field syntax of `.cabal` files (fields only, no sections; see the
+> [Cabal user guide](https://cabal.readthedocs.io/en/stable/cabal-package-description-file.html)).
+> This is the syntax accepted by `hc-pkg register` and produced by
+> `hc-pkg describe`.
 
 ## Impact
 
@@ -408,6 +493,9 @@ Readers can read `<unit-id>.conf` files directly. Since files are only ever
 added, replaced or removed as a whole, a reader can tell **whether** anything
 changed from the modification time of the database directory, and **what**
 changed from the identity and change time of each file.
+
+Readers expand `${pkgroot}` themselves, from the location of the package
+database.
 
   - Cabal reads unit descriptions directly, instead of calling `ghc-pkg dump`,
     and keeps no view of its own: given its dependencies by unit id (as
@@ -437,6 +525,8 @@ in [§ Proposal](#proposal). For `ghc-pkg`, most of them already hold:
 | Package database change only by atomically adding/replacing/removing unit descriptions | No change needed. |
 | `hc-pkg` operations can be concurrent, with the compiler seeing a consistent view | No change needed (modulo fixing pre-existing bugs). |
 | `hc-pkg recache` is idempotent | No change needed. |
+| `register`, `update`, `unregister` and `recache` act on the top of the package database stack | Change the default target of `register`/`update`/`recache` from the global to the user package database, and make `unregister` act on the top of the stack only. |
+| `hc-pkg path` prints paths of package databases in a stack | Add the new `path` command. |
 
 Independently of the specification, `ghc-pkg` should bring `package.cache` up
 to date in `recache`, `register`, `update` and `unregister` by processing only
