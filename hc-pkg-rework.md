@@ -55,9 +55,10 @@ both written by `ghc-pkg`, each private to the program that reads it:
 The `.conf` files themselves, from which `ghc-pkg recache` generates
 `package.cache`, are laid out as follows:
 
-  - Each unit description is a file `<unit-id>.conf` at the root of the
-    package database directory, in the syntax of `hc-pkg register`. As each
-    file is named after its unit id, a package database is keyed by unit id.
+  - Each unit description is a file at the root of the package database
+    directory, in the syntax of `hc-pkg register`. `ghc-pkg` names each file
+    `<unit-id>.conf`, after its unit id, so that a package database is keyed by
+    unit id.
   - A unit description file is only ever added, replaced or removed as a
     whole: `ghc-pkg` writes a new description to a temporary file and renames
     it into place, and removes one by deleting its file.
@@ -141,9 +142,10 @@ nature.
 In practice, Cabal asks for the unit descriptions of all units in the package
 database at once using `ghc-pkg dump`, and then goes from there. `cabal-install`
 does the same, reading all unit descriptions at once to build up its own
-in-memory representation which it then indexes itself.
+in-memory representation which it then indexes itself. Stack likewise reads
+each package database with `ghc-pkg dump`.
 
-Both do so each time they run: `ghc-pkg` renders every unit description as
+All three do so each time they run: `ghc-pkg` renders every unit description as
 text, the tool parses that text back, and the result is discarded when the tool
 exits. A tool could not keep it for its next run in any case, as it has no way
 to know whether the package database changed in the meantime.
@@ -176,9 +178,30 @@ Registered units are of two kinds, and the two use package databases differently
     store. A unit is installed once, but several processes may try to install
     the same unit at the same time.
 
-### What other tools do
+### Registration in practice
 
-TODO
+Build systems and distributions register units in one of two ways: through
+`ghc-pkg register` (or `ghc-pkg update`), or by placing a `.conf` file into the
+package database and calling `ghc-pkg recache`.
+
+| Tool | Registration | Unregistration | Name of unit description file |
+|---|---|---|---|
+| `cabal-install` | Place `.conf` file, `ghc-pkg recache` | None | `<unit-id>.conf` |
+| Cabal's `Setup register` | `ghc-pkg register`/`update` | `ghc-pkg unregister` (`Setup unregister`) | N/A |
+| Debian, Fedora, Gentoo | Place `.conf`, `ghc-pkg recache` | Remove `.conf` file, `ghc-pkg recache` | Debian: `<name>-<version>.conf`<br>Fedora: `<name>-<version>.conf` (packages with a single library), `<unit-id>.conf` (otherwise)<br>Gentoo: `<unit-id>.conf` |
+| Arch | `ghc-pkg update` (via `Setup register --gen-script`) | `ghc-pkg unregister` (via `Setup unregister --gen-script`) | N/A |
+| nix | Place `.conf` file, `ghc-pkg recache` | None | `<unit-id>.conf` |
+| Bazel (`rules_haskell`) | Place `.conf` file, `ghc-pkg recache` | None | `<unit-id>.conf` |
+| Stack | Cabal's `Setup register` | Remove `.conf` file, `ghc-pkg recache` | N/A |
+| Hadrian | `ghc-pkg register`/`update` | `ghc-pkg unregister` | N/A |
+| Buck2 | `ghc-pkg register` | None | N/A |
+
+nix creates package databases whose `.conf` files are symbolic links.
+
+Bazel reads the toolchain's global package database by parsing its `.conf`
+files directly. For linking, it also creates a package database holding a
+single pseudo-unit with no `id` field, whose only purpose is to pass the linker
+flags of the target's C library dependencies to GHC through `-package`.
 
 ## Motivation
 
@@ -267,9 +290,9 @@ file), which is a cost builds pay each time a unit is registered:
   - Existing released tools must keep working. This includes GHC (and other
     Haskell compilers), Cabal and `cabal-install`.
 
-  - Other build tools (Bazel, nix, Buck2) should preferably keep working
-    unchanged. Where one of them does need changes to keep working, the
-    required change should be small.
+  - Other build systems (Bazel, nix, Buck2, Stack) and distributions should
+    preferably keep working unchanged. Where one of them does need changes to
+    keep working, the required change should be small.
 
   - Non-Haskell users (Bazel, nix, Buck2) should be able to adopt the proposal
     without particular difficulties, if they choose to do so.
@@ -294,9 +317,12 @@ descriptions were added, replaced or removed since it last looked, and to
 register a unit without disturbing other units or concurrent writers.
 
 The [package database format currently in use by GHC](#ghcs-package-database-format)
-already fulfils all of this. All that's missing is to stabilise this layout and
-its operational behaviour so that tools can rely on it across compilers and
-compiler versions, instead of it being an implementation detail of GHC.
+already fulfils all of this (the one caveat being that some distributions do
+not name `.conf` files after their unit id; see
+[§ Registration in practice](#registration-in-practice)).
+All that's missing is to stabilise this layout and its operational behaviour so
+that tools can rely on it across compilers and compiler versions, instead of it
+being an implementation detail of GHC.
 Every view, including GHC's own `package.cache`, can then be kept up to date in
 the same way, by processing only the unit descriptions that have changed.
 The set of tools interacting with the package database is open ended, so
@@ -409,17 +435,22 @@ performed, by `hc-pkg`, on any package.".
 >
 >     Adding and replacing are performed by atomically placing a
 >     `<unit-id>.conf` file, or by `hc-pkg register`/`hc-pkg update`.
->     Removing is performed by `hc-pkg unregister`. `hc-pkg register` and
->     `hc-pkg update` change no other unit description.
+>     Removing is performed by deleting a `<unit-id>.conf` file, or by
+>     `hc-pkg unregister`. `hc-pkg register` and `hc-pkg update` change no
+>     other unit description.
 >
 >     `hc-pkg register` and `hc-pkg update` check that every unit that the new
 >     unit depends on is registered, in that package database or in an earlier
 >     package database of the stack. `hc-pkg unregister` checks that no unit in
->     that package database depends on the unit being removed.
+>     that package database or in a later package database of the stack
+>     depends on the unit being removed. A tool that
+>     places or deletes `<unit-id>.conf` files directly is itself responsible
+>     for the dependencies of every unit remaining registered.
 >
->   - `hc-pkg register`, `hc-pkg update`, `hc-pkg unregister` and
->     `hc-pkg recache` act on the last package database in the stack (the
->     "top" package database).
+>   - `hc-pkg register`, `hc-pkg update` and `hc-pkg recache` act on the last
+>     package database in the stack (the "top" package database).
+>     `hc-pkg unregister` removes the unit from the last package database in
+>     the stack that contains it.
 >
 >   - The compiler sees a consistent view of the package database, which
 >     `hc-pkg register`, `hc-pkg update`, `hc-pkg unregister` and
@@ -436,7 +467,9 @@ performed, by `hc-pkg`, on any package.".
 > respectively the global package database, the user package database, or the
 > package database in the directory `dir` to the top of the stack, in the
 > order given. If none of these flags are given, the stack is the global package
-> database followed by the user package database.
+> database followed by the user package database, except for `hc-pkg register`,
+> `hc-pkg update` and `hc-pkg recache`, for which it is the global package
+> database alone.
 
 **§3.3, Table 1.** Remove the rows for `hc-pkg expose` and `hc-pkg hide`.
 Replace `hc-pkg register {filename | -} [--user | --global]` with
@@ -480,16 +513,18 @@ tools may now rely on.
 
 ### Writers
 
-Writers can add or replace a unit description by renaming a `<unit-id>.conf`
-file into place from the same filesystem, and then calling `hc-pkg recache` to
-make the unit visible to the compiler. If a writer is interrupted before calling
-`hc-pkg recache`, the unit is in the package database but not yet visible to the
-compiler; any tool may call `hc-pkg recache` to bring the compiler's view up to
-date.
+Writers add or replace a unit description either with `hc-pkg register` or
+`hc-pkg update`, or by renaming a `<unit-id>.conf` file into place from the
+same filesystem and then calling `hc-pkg recache`. They remove one either with
+`hc-pkg unregister`, or by deleting its `<unit-id>.conf` file and then calling
+`hc-pkg recache`. If a writer is interrupted before calling `hc-pkg recache`,
+the change is in the package database but not yet visible to the compiler; any
+tool may call `hc-pkg recache` to bring the compiler's view up to date.
 
-This is how `cabal-install`, nix and Bazel register units today. Cabal's
-`Setup register` and Hadrian use `ghc-pkg update`/`register`. Buck2 uses
-`ghc-pkg register`. None of them need to change.
+These are the mechanisms in use today. The only change required is that writers
+placing `.conf` files themselves name each file after its `id` field: Debian
+and Fedora name some files `<name>-<version>.conf`, and Bazel's `rules_haskell`
+writes `.conf` files with no `id` field for C libraries.
 
 ### Readers
 
@@ -529,7 +564,6 @@ in [§ Proposal](#proposal). For `ghc-pkg`, most of them already hold:
 | Package database change only by atomically adding/replacing/removing unit descriptions | No change needed. |
 | `hc-pkg` operations can be concurrent, with the compiler seeing a consistent view | No change needed (modulo fixing pre-existing bugs). |
 | `hc-pkg recache` is idempotent | No change needed. |
-| `register`, `update`, `unregister` and `recache` act on the top of the package database stack | Change the default target of `register`/`update`/`recache` from the global to the user package database, and make `unregister` act on the top of the stack only. |
 | `hc-pkg path` prints paths of package databases in a stack | Add the new `path` command. |
 
 Independently of the specification, `ghc-pkg` should bring `package.cache` up
