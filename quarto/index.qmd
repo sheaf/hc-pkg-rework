@@ -1,0 +1,11 @@
+---
+pagetitle: "Stabilise the package database layout"
+format:
+  html:
+    embed-resources: true
+    # Use GitHub-style heading ids, so that the proposal's internal links work
+    # both on GitHub and on the rendered page.
+    from: markdown+gfm_auto_identifiers
+---
+
+{{< include ../hc-pkg-rework.md >}}

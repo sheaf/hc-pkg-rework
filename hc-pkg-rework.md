@@ -411,7 +411,7 @@ are used, and are dropped:
 
 We propose changing [§3 of the Cabal specification](https://www.haskell.org/cabal/proposal/x272.html). The proposal is reworked to be phrased in terms of units
 (and unit descriptions) instead of packages; the changes can be viewed
-[here](quarto/pkg-spec-section3.html).
+[here](https://sheaf.github.io/hc-pkg-rework/quarto/pkg-spec-section3.html).
 
 ## Impact
 
