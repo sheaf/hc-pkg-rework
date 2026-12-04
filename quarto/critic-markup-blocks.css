@@ -1,0 +1,29 @@
+/* For the critic-markup extension: in its "Original" and "Edited" views, hide
+ * blocks and table rows that are entirely added or entirely removed, instead
+ * of leaving behind empty bullets, table rows or headings.
+ *
+ * Mark such a block by wrapping it in a ::: {.critic-added} or
+ * ::: {.critic-removed} div, and such a table row with an empty
+ * []{.critic-added} or []{.critic-removed} span in one of its cells.
+ *
+ * The extension adds the class "original" or "edited" to the page when that
+ * view is selected.
+ */
+.original .critic-added,
+.original tr:has(.critic-added),
+.edited .critic-removed,
+.edited tr:has(.critic-removed) {
+  display: none;
+}
+
+/* Comment popovers in the "Markup" view: wider and in larger type than the
+ * extension's 200px-wide, 0.8em boxes. The extra ".content" outranks the
+ * extension's own rule.
+ */
+.content.markup .popoverc:hover span.critic.comment {
+  width: 32em;
+  max-width: 60vw;
+  font-size: 0.95em;
+  line-height: 1.5;
+  padding: 0.75em 1.25em;
+}

@@ -1,0 +1,11 @@
+---
+pagetitle: "3. What the compilers must implement"
+format:
+  html:
+    embed-resources: true
+    css: critic-markup-blocks.css
+filters:
+  - critic-markup
+---
+
+{{< include ../pkg-spec-section3.md >}}
