@@ -190,7 +190,7 @@ package database and calling `ghc-pkg recache`.
 
 | Tool | Registration | Unregistration | Name of unit description file |
 |---|---|---|---|
-| `cabal-install` | Store: place `.conf` file, `ghc-pkg recache`<br>In-place units: `ghc-pkg update` | None | `<unit-id>.conf` |
+| `cabal-install` | Store: place `.conf` file, `ghc-pkg recache`<br>In-place units (local packages): `ghc-pkg update` | None | `<unit-id>.conf` |
 | Cabal: `Setup register` | `ghc-pkg register`/`update` | `ghc-pkg unregister` (`Setup unregister`) | N/A |
 | Debian, Fedora, Gentoo | Package manager places `.conf` file, then `ghc-pkg recache` | Package manager removes `.conf` file, then `ghc-pkg recache` | Debian: `<name>-<version>.conf`<br>Fedora: `<name>-<version>.conf` (packages with a single library), `<unit-id>.conf` (otherwise)<br>Gentoo: `<unit-id>.conf` |
 | Arch | `ghc-pkg update` (via `Setup register --gen-script`) | `ghc-pkg unregister` (via `Setup unregister --gen-script`) | N/A |
@@ -236,7 +236,8 @@ into a staging directory (as `make install DESTDIR=...` does), and
 `Setup register --gen-script` defers registration to a script, which a
 distribution package runs when it is installed on the target system.
 
-This allows Haskell libraries to be installed according to different conventions:
+This allows Haskell libraries to be installed or registered according to
+different conventions:
 
   - Distributions install a unit's files into the system's directories, often
     split across several binary packages (e.g. the library, its profiling
@@ -244,17 +245,8 @@ This allows Haskell libraries to be installed according to different conventions
     is installed.
   - `nix` gives each package its own (read-only) store path, and similarly
     for `cabal-install`'s store.
-
-Registered units are of two kinds, and the two use package databases differently:
-
-  - **In-place units** (e.g. local packages of a cabal project) keep their
-    build products within the build tree. Their unit descriptions (stored
-    in a package database belonging to the project) point to these build products.
-    When such a unit is rebuilt, its unit description is replaced.
-  - **Installed units** place their build products in a permanent location,
-    typically one that is shared between projects, such as the `cabal-install`
-    store. A unit is installed once, but several processes may try to install
-    the same unit at the same time.
+  - `cabal-install` registers a project's local packages *in place*: their
+    unit descriptions point to build products in the project's build tree.
 
 ## Motivation
 
