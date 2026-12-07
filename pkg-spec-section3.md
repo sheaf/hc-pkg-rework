@@ -30,39 +30,37 @@ package.--}{++Units are registered in a package database by unit id. In
 particular, multiple versions of the same library of a package can be registered
 in a single package database.++}
 
-### 3.1.1. Global {--packages--}{++units++} and user {--packages--}{++units++} {#s3-1-1}
-
-A {--package--}{++unit++} can be registered either as a
-{--*global package*--}{++*global unit*++} or as a
-{--*user package*--}{++*user unit*++}. The former means that anyone invoking `hc` will see the new
-{--package--}{++unit++}. The latter means that only the user who installed the
-{--package--}{++unit++} will see it.
-
 ::: {.critic-removed}
-{--User packages *shadow* global packages,{>>Shadowing is now covered in [§3.3](#s3-3).<<} in the following
+### {>>Stacks of package databases are now covered in [§3.3](#s3-3).<<}{--3.1.1. Global packages and user packages--} {#s3-1-1}
+
+{--A package can be registered either as a *global package* or as a *user
+package*. The former means that anyone invoking `hc` will see the new package.
+The latter means that only the user who installed the package will see
+it.--}
+
+{--User packages *shadow* global packages, in the following
 sense:--}
 
 - {--A Haskell `import` for module M will seek M in a user package first.--}
 
 - {--The `hc-pkg` commands that take package IDs will look for a user package
   first.--}
-:::
 
-Each user has one package database per compiler and version. That is, the user
-{--packages--}{++units++} for GHC 6.2 are separate from those for GHC 6.2.1. If
-there are multiple installations of a particular compiler version on the
-system, then they will all use the same user {--packages--}{++units++}, so the
-user should refrain from using user {--packages--}{++units++} with different
-installations of the same compiler version, unless they can guarantee that the
-different installations are binary compatible, such as if they were installed
-from identical binary distributions.
+{--Each user has one package database per compiler and version. That is, the
+user packages for GHC 6.2 are separate from those for GHC 6.2.1. If there are
+multiple installations of a particular compiler version on the system, then
+they will all use the same user packages, so the user should refrain from using
+user packages with different installations of the same compiler version, unless
+they can guarantee that the different installations are binary compatible, such
+as if they were installed from identical binary distributions.--}
 
-For instance, lets say that Joe User mounts his home directory on his Linux
+{--For instance, lets say that Joe User mounts his home directory on his Linux
 machine and on his Solaris machine. He also uses ghc-6.2 on both machines. His
-user {--packages--}{++units++} are installed in \~/ghc-6.2-packages (or
-something) and are compiled for Linux. Now he had better not use these
-{--packages--}{++units++} with the Solaris compiler, because they are in a spot
-where the Solaris compiler will find them!
+user packages are installed in \~/ghc-6.2-packages (or something) and are
+compiled for Linux. Now he had better not use these packages with the Solaris
+compiler, because they are in a spot where the Solaris compiler will find
+them!--}
+:::
 
 ### 3.1.2. Exposed {--packages--}{++units++} and hidden {--packages--}{++units++} {#s3-1-2}
 
@@ -220,19 +218,20 @@ which allows a user to make a new {--package--}{++unit++} known to the compiler,
 and to ask what {--packages--}{++units++} it knows. Here is a summary of its interface
 
 ::: {.critic-added}
-{++Each command operates on a package database stack, which consists of the
-global package database, then the user package database, then, for each flag
+{++Each `hc-pkg` invocation specifies a package database stack, which consists of the
+compiler's own package database++}{>>For GHC, this is what it calls the global package database.<<}{++, then, for each flag
 `--package-db=<dir>` in the order given, the package database in the directory
-`dir`.{>>This allows build tools to register units in package databases of their own (such as `cabal-install`'s store), stacked on top of the global package database.<<}++}
+`dir`.{>>This allows build tools to register units in package databases of their own (such as `cabal-install`'s store), stacked on top of the compiler's own package database.<<} The *top* of the stack is the last package database in this list.++}
 
-{++The flags `--global`, `--user` and `--package-db=<dir>` also name the
-package databases that a command acts on. Commands that only read
-(`hc-pkg list`, `hc-pkg describe`, `hc-pkg field`) consider the named package
-databases, or the whole stack if none is named. `hc-pkg register`,
-`hc-pkg update` and `hc-pkg recache` act on the last named package database, or
-on the global package database if none is named. `hc-pkg unregister` acts on
-the last package database that contains the unit, among the named package
-databases, or the whole stack if none is named.++}
+{++Different commands *operate* on different parts of this stack:++}
+
+  - {++`hc-pkg register`, `hc-pkg update` and `hc-pkg recache` act on the top
+    package database in the stack.++}
+  - {++`hc-pkg list`, `hc-pkg describe`, `hc-pkg field` and `hc-pkg unregister` only operate on the package databases passed with
+    `--package-db` flags, unless none are passed in which case they operate on
+    the compiler's own package database.++}
+  - {++`hc-pkg unregister` acts on the topmost package database that it operates
+    on that contains the unit being unregistered.++}
 :::
 
 +--------------------------------------+--------------------------------------------------------------+

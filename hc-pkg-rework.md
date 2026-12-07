@@ -392,6 +392,8 @@ remains private to it.
 Other parts of the original specification no longer fit how package databases
 are used, and are dropped:
 
+  - The concept of global and user package databases: build tools handle
+    package database stacks themselves using `--package-db=<dir>`.
   - `hc-pkg expose` and `hc-pkg hide`: they change the description of a
     registered unit. Mutating individual units in package databases has been
     widely regarded as a
@@ -437,7 +439,11 @@ These changes are required for `ghc-pkg` to implement the proposal:
 Independently of the specification, `ghc-pkg` should bring `package.cache` up
 to date in `recache`, `register`, `update` and `unregister` by processing only
 the unit descriptions that have changed, instead of regenerating it from
-scratch: this is what makes registration cheap in large package databases.
+scratch, as this is what makes registration cheap in large package databases.
+
+We don't require `ghc-pkg` to stop introducing the `--user` package database
+into package database stacks; in practice tools can continue to opt out (when
+they wish to) with `--no-user-package-db`.
 
 ### Writers
 
@@ -476,10 +482,10 @@ NB: as timestamps have a limited resolution, a reader should only record one
 that is at least one tick old when it looks (otherwise, a new modification may
 happen within the same tick).
 
-A reader finds the directories of the package databases in a stack with
-`hc-pkg path`, and resolves shadowing between them by unit id itself. A file
-that disappears between listing the database directory and reading it has been
-removed.
+Readers can obtain the directories underlying a package database stack using
+`hc-pkg path`. This returns the location of the compiler's own package database,
+together with any passed in `--package-db=<dir>` directories. Readers must then
+resolve shadowing in the package database stack themselves.
 
 Readers expand `${pkgroot}` themselves, in every field whose value is a path,
 from the location of the package database.
