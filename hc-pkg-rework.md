@@ -27,7 +27,7 @@ Existing tools keep working, with only minute changes for a few tools that write
 
 ## What the Cabal specification says
 
-[Section 3 of the Cabal specification](https://www.haskell.org/cabal/proposal/x272.html)
+[Section 3 of the Cabal specification][cabal-spec-s3]
 lays out the interface between Cabal and a Haskell compiler `hc`:
 
   - `hc` must provide an associated program `hc-pkg`, with the commands
@@ -83,7 +83,7 @@ another library `p`. Today, that works as follows:
 
      Cabal is given `p`'s name and exact unit id, and must figure out `p`'s
      version. Once it knows that, it does not need to consult the package
-     database at all (see [`--promised-dependency`](https://cabal.readthedocs.io/en/latest/setup-commands.html#cmdoption-runhaskell-Setup.hs-configure-promised-dependency)).
+     database at all (see [`--promised-dependency`][promised-dependency]).
 
      Other pieces of information are needed only for particular features. For
      example, `p`'s exposed modules list is needed for module re-exports, mixins,
@@ -123,7 +123,7 @@ requires reading information from the package database:
 
 Before GHC 6.12 (2009), GHC stored a package database as a single text file,
 `package.conf`, which both `ghc-pkg` and `ghc` parsed. As parsing a single
-text file [was slow](https://gitlab.haskell.org/ghc/ghc/-/work_items/2089),
+text file [was slow][ghc-2089],
 GHC 6.12 changed it to a directory of `.conf` files (one per unit) plus a
 binary `package.cache` file that `ghc-pkg` regenerates each time the database
 changes.
@@ -151,8 +151,8 @@ Initially, the `package.cache` file contained the Cabal `InstalledPackageInfo`
 of each unit, as a `Binary`-encoded list.
 To avoid depending on `Cabal` (e.g. to avoid locking users of the `ghc` library
 into a single `Cabal` version), from GHC 7.10 the format changed: [GHC
-got its own type](https://gitlab.haskell.org/ghc/ghc/-/commit/27d6c089549a2ee815940e6630a54cb372bbbcd2) ([`GenericUnitInfo`/`DbUnitInfo`](https://gitlab.haskell.org/ghc/ghc/-/blob/5b841d824afba607de31f9dafae3afca9ce528b9/libraries/ghc-boot/GHC/Unit/Database.hs#L103-113) in `ghc-boot`),
-and the `package.cache` file has since had [two sections](https://gitlab.haskell.org/ghc/ghc/-/commit/8d7a1dcdbee47a980d0ecc8fa8e9336866a75d1b),
+got its own type][ghc-local-types] ([`GenericUnitInfo`/`DbUnitInfo`][ghc-unitinfo] in `ghc-boot`),
+and the `package.cache` file has since had [two sections][ghc-cache-format],
 both written by `ghc-pkg`, each private to the program that reads it:
 
   - GHC's section is defined by a type in `ghc-boot`, and is only readable by
@@ -268,10 +268,10 @@ For this data, we used GHC 10.1 (commit 19ff36f2ae) and Cabal release 3.16.1.0,
 on the codebase of `Cabal` itself:
 
   - For GHC, we ran `ghc -c` on `Distribution.Simple.Hpc`, and separately
-    measured [`readPackageDbForGhc`](https://gitlab.haskell.org/ghc/ghc/-/blob/aefa0c1b9034e1d50950efbf4f40eb24394bd10d/libraries/ghc-boot/GHC/Unit/Database.hs#L397)
+    measured [`readPackageDbForGhc`][readPackageDbForGhc]
     by direct invocation.
   - For Cabal, we ran `Setup configure` on `Cabal`, and separately measured
-    [`getInstalledPackages`](https://github.com/haskell/cabal/blob/8d1f5a33662be0db0654061fb53fb00e3f4417e0/Cabal/src/Distribution/Simple/GHC.hs#L470)
+    [`getInstalledPackages`][getInstalledPackages]
     by direct invocation (this leaves out `ghc-pkg`'s allocations).
 
 (We also applied two custom patches to `ghc-pkg` to pick some low-hanging fruit,
@@ -283,7 +283,7 @@ databases. Package databases with thousands of units do arise in practice, e.g.
 long-lived `cabal-install` stores.
 
 `ghc -c` slows down as the package database grows, but reading the database
-accounts for at most 10% of that runtime. The rest is GHC building its [`UnitState`](https://gitlab.haskell.org/ghc/ghc/-/blob/19ff36f2aede0ca2e554016ff22c71e73aa9803b/compiler/GHC/Unit/State.hs#L355)
+accounts for at most 10% of that runtime. The rest is GHC building its [`UnitState`][UnitState]
 from every unit up front (including hidden units). To avoid this, GHC would need
 to build up its `UnitState` using only the transitive dependencies of the units
 it cares about.
@@ -397,17 +397,25 @@ are used, and are dropped:
   - `hc-pkg expose` and `hc-pkg hide`: they change the description of a
     registered unit. Mutating individual units in package databases has been
     widely regarded as a
-    [bad move](https://well-typed.com/blog/2015/01/how-we-might-abolish-cabal-hell-part-2).
+    [bad move][cabal-hell-2].
   - The invariant that no two exposed packages expose a module with the same
     name: clashes are instead reported by GHC when resolving import declarations.
 
 ## Proposal
 
-We propose changing [§3 of the Cabal specification](https://www.haskell.org/cabal/proposal/x272.html). The proposal is reworked to be phrased in terms of units
-(and unit descriptions) instead of packages; the changes can be viewed
+We propose changing [§3 of the Cabal specification][cabal-spec-s3].
+The proposal is reworked to be phrased in terms of units (and unit descriptions)
+instead of packages; the changes can be viewed
 [here](https://sheaf.github.io/hc-pkg-rework/quarto/pkg-spec-section3.html).
 
 ## Impact
+
+This proposal affects everyone that interacts with Haskell package databases:
+
+  - Haskell compilers,
+  - build tools (Cabal & `cabal-install`, Stack, Hadrian,
+    Bazel's `rules_haskell`, Buck2),
+  - distributors (Debian, Fedora, Gentoo, Arch, nixpkgs, haskell.nix, etc).
 
 ### Changes to `ghc-pkg`
 
@@ -706,6 +714,20 @@ it is to adapt to the change); that's summarised in a separate table below.
 | `hc-pkg` provides selective queries | Cabal uses the new queries. `ghc-pkg` implements them, and changes how it stores package databases so that it can answer them cheaply. | None. | Use the new queries. |
 | Common binary database format | Both rely on a new boot library that implements the format and queries on it. `ghc-pkg` creates the database and keeps it up to date. | None. | Use an implementation of the format, in their own language. |
 
+## Open questions
+
+None at this time.
+
+## Implementation plan
+
+The core of the proposal is the revised Cabal specification, which needs no
+implementation work (for the most part, it only blesses existing practice).
+
+Assuming the proposal is accepted, the next step would be to update existing
+tools to leverage the agreed on-disk package database format. For this part,
+Well-Typed would seek funding (e.g. from the Haskell Foundation) to carry out
+the changes to `ghc-pkg`, Cabal and `cabal-install`, and help other tools adapt.
+
 ## Appendix: atomic file operations
 
 This appendix describes how a writer can atomically place and remove
@@ -781,3 +803,27 @@ file is closed, during which no new file can be created under that name. A
 deletion with POSIX semantics removes the name immediately. Where POSIX
 semantics are unavailable, a writer can instead first rename the file to a
 unique name that does not end in `.conf`, and then delete it with `DeleteFileW`.
+
+## References
+
+  - [Cabal specification, §3: What the compilers must implement][cabal-spec-s3]
+  - [Cabal user guide: `Setup configure --promised-dependency`][promised-dependency]
+  - [GHC #2089: reading the package db is slow (2008)][ghc-2089]
+  - [GHC commit 27d6c089: Use ghc-local types for packages, rather than Cabal types (2014)][ghc-local-types]
+  - [GHC source: `GenericUnitInfo`/`DbUnitInfo`][ghc-unitinfo]
+  - [GHC commit 8d7a1dcd: Introduce new file format for the package database binary cache (2014)][ghc-cache-format]
+  - [GHC source: `readPackageDbForGhc`][readPackageDbForGhc]
+  - [Cabal source: `getInstalledPackages`][getInstalledPackages]
+  - [GHC source: `UnitState`][UnitState]
+  - [Well-Typed blog: How we might abolish Cabal Hell, part 2 (2015)][cabal-hell-2]
+
+[cabal-spec-s3]: https://www.haskell.org/cabal/proposal/x272.html
+[promised-dependency]: https://cabal.readthedocs.io/en/latest/setup-commands.html#cmdoption-runhaskell-Setup.hs-configure-promised-dependency
+[ghc-2089]: https://gitlab.haskell.org/ghc/ghc/-/work_items/2089
+[ghc-local-types]: https://gitlab.haskell.org/ghc/ghc/-/commit/27d6c089549a2ee815940e6630a54cb372bbbcd2
+[ghc-unitinfo]: https://gitlab.haskell.org/ghc/ghc/-/blob/5b841d824afba607de31f9dafae3afca9ce528b9/libraries/ghc-boot/GHC/Unit/Database.hs#L103-113
+[ghc-cache-format]: https://gitlab.haskell.org/ghc/ghc/-/commit/8d7a1dcdbee47a980d0ecc8fa8e9336866a75d1b
+[readPackageDbForGhc]: https://gitlab.haskell.org/ghc/ghc/-/blob/aefa0c1b9034e1d50950efbf4f40eb24394bd10d/libraries/ghc-boot/GHC/Unit/Database.hs#L397
+[getInstalledPackages]: https://github.com/haskell/cabal/blob/8d1f5a33662be0db0654061fb53fb00e3f4417e0/Cabal/src/Distribution/Simple/GHC.hs#L470
+[UnitState]: https://gitlab.haskell.org/ghc/ghc/-/blob/19ff36f2aede0ca2e554016ff22c71e73aa9803b/compiler/GHC/Unit/State.hs#L355
+[cabal-hell-2]: https://well-typed.com/blog/2015/01/how-we-might-abolish-cabal-hell-part-2
